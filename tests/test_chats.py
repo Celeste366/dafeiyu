@@ -236,6 +236,88 @@ class Transport(unittest.TestCase):
             self.assertEqual(rows[-1]['id'], '5000')
 
 
+class Owner(Home):
+    def pick(self, uid=EXTRA):
+        self.qq.return_value = [dict(user_id=u, nickname='朋友') for u in (OWNER, PEER, EXTRA)]
+        return self.identify(uid)
+
+    def owners(self):
+        return [json.loads(p.read_text())['owner'] for p in (self.live, self.roster, self.policy)]
+
+    def test_everything_follows_the_new_owner(self):
+        app = self.app
+        self.assertEqual(app.chats.owner_summary(), dict(tail=OWNER[-4:], avatar=''))
+        self.post('chat-friend', id=self.pick(), on=False)
+        epoch = app.inbox._epoch[PEER]
+        def restart():
+            self.assertFalse(app.private_allowed(OWNER))
+            self.assertGreater(app.inbox._epoch[PEER], epoch)
+        app.updates.restart.side_effect = restart
+        self.assertEqual(self.post('chat-owner', id=self.pick(), name='小满', pronoun='他'), dict(restarting=True))
+        app.updates.restart.assert_called_once_with()
+        self.assertEqual(self.owners(), [EXTRA]*3)
+        self.assertEqual(json.loads(self.live.read_text()),
+                         dict(self.binding, owner=EXTRA, owner_name='小满', owner_pronoun='他'))
+        self.close()
+        app = self.open()
+        self.assertEqual((app.july, studio.owner_info.name, studio.owner_info.pronoun), (EXTRA, '小满', '他'))
+        self.assertTrue(self.incoming(EXTRA))
+        self.assertTrue(app.private_allowed(EXTRA))  # turned off before, but the owner always gets an answer
+        self.assertTrue(app.private_allowed(PEER))
+        self.assertTrue(app.moderator._intact())
+        self.assertEqual(app.moderator._protected, {BOT, EXTRA, PEER})
+        self.assertEqual([f['owner'] for f in self.read_friends()['friends']].count(True), 1)
+
+    def test_only_the_name(self):
+        self.assertEqual(self.post('chat-owner', name='小满', pronoun='她'), dict(restarting=True))
+        self.assertEqual(self.owners(), [OWNER]*3)
+
+    def test_refusals_change_nothing(self):
+        before = self.live.read_bytes(), self.roster.read_bytes(), self.policy.read_bytes()
+        name, pronoun = studio.owner_info.name, studio.owner_info.pronoun
+        self.error(409, 'chat-owner', dict(id=OWNER, name='小满', pronoun='她'), '名单过期了，请重新打开再选')
+        for bad in (dict(name='小满'), dict(name='', pronoun='她'), dict(name='管理员', pronoun='她'), dict(name='小满', pronoun='它'),
+                    dict(name=1, pronoun='她'), dict(name='小满', pronoun=['她']), dict(name='长'*13, pronoun='她'),
+                    dict(name='小满', pronoun='她', owner=EXTRA)):
+            self.error(400, 'chat-owner', bad)
+        self.app.settings['persona'] = '你叫大肥鱼，和小满很熟。'
+        self.error(400, 'chat-owner', dict(name='小满', pronoun='她'))
+        self.assertEqual(self.post('chat-owner', name=name, pronoun=pronoun), dict(restarting=False))
+        self.app.updates.on_probation.return_value = 'x'
+        self.error(409, 'chat-owner', dict(name='阿树', pronoun='她'))
+        self.app.updates.restart.assert_not_called()
+        self.assertEqual(before, (self.live.read_bytes(), self.roster.read_bytes(), self.policy.read_bytes()))
+
+    def test_a_half_written_change_is_taken_back(self):
+        who, write, failed = self.pick(), emoji_library._write, []
+        def broken(path, data):
+            if path == self.policy and not failed:
+                failed.append(path)
+                raise OSError
+            write(path, data)
+        with patch.object(emoji_library, '_write', broken):
+            self.error(409, 'chat-owner', dict(id=who, name='小满', pronoun='他'))
+        self.app.updates.restart.assert_called_once_with()
+        self.assertEqual(self.owners(), [OWNER]*3)
+        self.assertEqual(json.loads(self.live.read_text()), self.binding)
+
+    def test_files_that_disagree_are_repaired_and_unreadable_ones_named(self):
+        save(self.policy, dict(json.loads(self.policy.read_text()), owner=EXTRA))
+        name, pronoun = studio.owner_info.name, studio.owner_info.pronoun
+        self.policy.chmod(0o644)
+        self.error(409, 'chat-owner', dict(name='小满', pronoun='她'), 'moderation-policy.json 读不了，先修好它才能换主人')
+        self.app.updates.restart.assert_not_called()
+        self.policy.chmod(0o600)
+        self.assertEqual(self.post('chat-owner', name=name, pronoun=pronoun), dict(restarting=True))
+        self.assertEqual(self.owners(), [OWNER]*3)
+
+    def test_no_persona_with_the_new_name_before_the_restart(self):
+        self.post('chat-owner', name='小满', pronoun='他')
+        self.error(409, 'settings', dict(patch=dict(persona='你叫大肥鱼，和小满很熟。')), '她正在重启，稍后再改')
+        self.close()
+        self.assertEqual(self.open().july, OWNER)
+
+
 class Groups(Home):
     def read(self):
         self.qq.return_value = [dict(group_id=int(OLD), group_name='B', member_count=3),

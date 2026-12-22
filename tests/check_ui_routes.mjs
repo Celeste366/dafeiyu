@@ -277,6 +277,25 @@ async function actions() {
     assert.equal(route, 'chat-groups'); assert(chosen.includes('90101'));
     await page.evaluate(() => { window.localView.connected = false; });
   });
+  await step('change the owner only after a yes', 'her/persona', async () => {
+    await page.evaluate(() => { window.localView.connected = true; });
+    const calls = async () => (await sent()).filter(([route]) => route === 'chat-owner');
+    await page.getByRole('button', {name: '更换'}).click();
+    await page.getByRole('button', {name: '换成别人'}).click();
+    assert(await page.locator('#sheet .owner-pick h2').evaluate(el => el === document.activeElement), 'the keyboard follows');
+    await page.getByRole('searchbox', {name: '搜名字、昵称或尾号'}).fill('蓝莓');
+    await page.locator('#sheet .owner-list').getByRole('button').click();
+    assert.equal(await page.getByLabel('她怎么称呼').inputValue(), '蓝莓大王');
+    await page.getByRole('radio', {name: '他', exact: true}).check({force: true});
+    await page.locator('#sheet').getByRole('button', {name: '保存'}).click();
+    await ask.getByRole('button', {name: '取消'}).click();
+    assert.deepEqual(await calls(), [], 'nothing is saved before a yes');
+    await page.locator('#sheet').getByRole('button', {name: '保存'}).click();
+    await ask.getByRole('button', {name: '保存并重启'}).click();
+    await page.locator('#sheet').waitFor({state: 'hidden'});
+    assert.deepEqual(await calls(), [['chat-owner', {name: '蓝莓大王', pronoun: '他', id: 'f1'}]]);
+    await page.evaluate(() => { window.localView.connected = false; });
+  });
   await step('change the line only after a yes', 'settings/model', async () => {
     const now = await page.locator('input[name="route"]:checked').inputValue(), next = now === 'subscription' ? 'auto' : 'subscription';
     const radio = page.locator(`input[name="route"][value="${next}"]`);

@@ -3,10 +3,11 @@ import {html, attr} from './ui-dom.mjs';
 import {icon} from './ui-icons.mjs';
 import {button, said, text, waiting} from './ui-kit.mjs';
 import {status} from './ui-status.mjs';
+import * as owner from './ui-owner.mjs';
 
-const texts = ({owner_name: owner = '机主', defaults}) => ({
-  persona: {title: '她的性格', path: 'settings.persona', max: 900, note: `她每次开口前都会先看这段。和你的关系另外写，这里不要提到${owner}。`, rows: 12,
-    check: v => !v ? '性格不能空着，可以点「恢复默认」。' : v !== defaults?.persona && v.includes(owner) ? `和${owner}有关的，写到「和你的关系」里。` : ''},
+const texts = ({owner_name: name = '机主', defaults}) => ({
+  persona: {title: '她的性格', path: 'settings.persona', max: 900, note: `她每次开口前都会先看这段。和你的关系另外写，这里不要提到${name}。`, rows: 12,
+    check: v => !v ? '性格不能空着，可以点「恢复默认」。' : v !== defaults?.persona && v.includes(name) ? `和${name}有关的，写到「和你的关系」里。` : ''},
   relationship: {title: '和你的关系', path: 'settings.relationship', max: 600, note: '私聊和群里只跟你说话时，她会参考这段。', rows: 6, tidy: v => v.replace(/\s*\n+\s*/g, ' '), check: v => v ? '' : '这段不能空着，可以点「恢复默认」。'},
   overlay: {title: '长期要求', max: 6000, note: '你定的规矩，每次说话前都会看，群里和私聊都算。她不会把原话说出去，写在里面的链接可以发。留空就是没有。', rows: 8, check: () => ''},
 });
@@ -47,6 +48,7 @@ export default {
     return {flush: true, body: html`<div class="open">
       <section class="hero"><h2>大肥鱼</h2><p>${now.short}</p></section>
       ${block(app, 'persona', prose(value(app, 'persona')))}
+      ${owner.block(app)}
       ${block(app, 'relationship', prose(value(app, 'relationship')))}
       <section class="group" data-key="tastes"><header><h2>她的口味</h2>${said(app, 'settings.tastes')}${tastes.length < 60 ? button('加一条', 'taste', -1) : ''}</header>
         <div class="block clear" data-lens>${tastes.length ? tastes.map((t, i) => html`<button type="button" class="row" data-do="taste" data-arg="${i}"><span class="main">${t.topic}<small>${t.stance}</small></span>${icon('go', 'go')}</button>`) : html`<div class="row"><span class="main">还没有写过口味。<small>写几条她喜欢和讨厌的，她说话会更有自己的想法。</small></span></div>`}</div></section>
@@ -54,6 +56,7 @@ export default {
     </div>`};
   },
   actions: {
+    ...owner.actions,
     'rules-again': app => app.workshop(),
     edit: (app, el) => { const id = el.dataset.arg; app.ui.draft = {id, text: value(app, id), error: ''}; app.open(() => editor(app, id), {size: 'wide'}); },
     'text-type': (app, el) => { app.ui.draft.text = el.value; app.ui.draft.error = ''; app.draw(); },

@@ -7,7 +7,8 @@ import secrets
 import threading
 import time
 
-from . import bridge, emoji_library, liveconfig, onebot
+from . import bridge, emoji_library, liveconfig, onebot, voice
+from . import owner as owner_info
 from .studio import Problem, check, raw
 
 _CHOICES = 'private-choices.json'
@@ -228,45 +229,128 @@ class Chats:
                   _EXPIRED, 409)
             if set(chosen) == set(a.rooms):
                 return dict(restarting=False)
-            restart = getattr(getattr(a, 'updates', None), 'restart_now', None)
-            check(callable(restart), '暂时无法重启，请稍后再试', 409)
-            # The supervisor does not restart a release it is still watching, and a changed list stops her until then.
-            check(not a.updates.on_probation(), '她刚换上新版本，还在观察，过 10 分钟再来换群', 409)
-            try:
-                with liveconfig._directory(a.home) as (fd, _):
-                    doc = _read(fd, liveconfig._CONFIG, liveconfig._LIMIT)
-                    doc['rooms'] = [r for r in a.rooms if r in chosen] + added
-                    aliases = {r:name for r, name in doc.get('aliases', {}).items() if r in chosen}
-                    for r in added:
-                        name = self.groups[r]['name']
-                        if name and name.isprintable() and name.strip() == name and len(name) <= 48:
-                            aliases[r] = name
-                    doc['aliases'] = aliases
-                    liveconfig._validate(doc)
-                    _replace(fd, liveconfig._CONFIG, doc, liveconfig._LIMIT, self._current)
-            except (OSError, ValueError, KeyError, TypeError, RecursionError):
-                raise Problem('群聊名单保存失败，请检查配置', 409) from None
-            self._tell_older_releases(doc['rooms'])
-            # The old plan is now invalid. Discard every outstanding turn before restarting.
-            a.forge.invalidate()
-            a.inbox.revoke()
-            a.moderator.revoke()
-            a.live.revoke()
-            try:
-                restart()
-            except (OSError, ValueError, RuntimeError):
-                raise Problem('群聊名单已保存，请手动重启', 409) from None
-            return dict(restarting=True)
+            def edit(doc):
+                doc['rooms'] = [r for r in a.rooms if r in chosen] + added
+                aliases = {r:name for r, name in doc.get('aliases', {}).items() if r in chosen}
+                for r in added:
+                    name = self.groups[r]['name']
+                    if name and name.isprintable() and name.strip() == name and len(name) <= 48:
+                        aliases[r] = name
+                doc['aliases'] = aliases
+            restart = self._restarter('换群')
+            doc, _ = self._bind(edit, '群聊名单')
+            # Only releases before this one need the exact list, so a failure is no reason to stop.
+            self._tell_bound_files(rooms=doc['rooms'])
+            return self._leave(restart, '群聊名单')
 
-    def _tell_older_releases(self, rooms):
-        """Releases before this one only accept these two files with the exact list of groups."""
-        home = self.app.home
-        for path in (home/'directory'/'relationships.json', home/'moderation-policy.json'):
+    def _restarter(self, what):
+        updates = getattr(self.app, 'updates', None)
+        restart = getattr(updates, 'restart_now', None)
+        check(callable(restart), '暂时无法重启，请稍后再试', 409)
+        # The supervisor does not restart a release it is still watching, and a changed binding stops her until then.
+        check(not updates.on_probation(), f'她刚换上新版本，还在观察，过 10 分钟再来{what}', 409)
+        return restart
+
+    def _bind(self, edit, what):
+        """Publish an edited live.json and return it with the one it replaced. The running plan is invalid from here on."""
+        try:
+            with liveconfig._directory(self.app.home) as (fd, _):
+                old = _read(fd, liveconfig._CONFIG, liveconfig._LIMIT)
+                doc = dict(old)
+                edit(doc)
+                liveconfig._validate(doc)
+                _replace(fd, liveconfig._CONFIG, doc, liveconfig._LIMIT, self._current)
+            return doc, old
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise Problem(f'{what}保存失败，请检查配置', 409) from None
+
+    def _leave(self, restart, what):
+        a = self.app
+        # Discard every outstanding turn before restarting.
+        a.forge.invalidate()
+        a.inbox.revoke()
+        a.moderator.revoke()
+        a.live.revoke()
+        try:
+            restart()
+        except (OSError, ValueError, RuntimeError):
+            raise Problem(f'{what}已保存，请手动重启', 409) from None
+        return dict(restarting=True)
+
+    def owner(self, p):
+        """Change who she takes orders from, and what she calls them. The phone gate refuses this route."""
+        a = self.app
+        with a.mutex:
+            self._check()
+            check(set(p) in ({'name','pronoun'}, {'id','name','pronoun'}))
+            name, pronoun = p['name'], p['pronoun']
+            try:
+                owner_info.validate(name, pronoun)
+            except ValueError:
+                raise Problem('称呼要在 12 个字以内，不能带括号、引号，也不能用「管理员」这类身份词') from None
+            persona = a.settings['persona']
+            # Settings with the owner's name in the persona are refused at startup.
+            check(persona == voice.CHARACTER or name not in persona, f'「她的性格」里写到了「{name}」，先把那里改掉再用这个称呼')
+            uid = a.july
+            if 'id' in p:
+                check(type(p['id']) is str and p['id'] in self.ids, _EXPIRED, 409)
+                uid = self.ids[p['id']]
+            bound = self._bound_owners()
+            if (uid, name, pronoun) == (a.july, owner_info.name, owner_info.pronoun) and bound <= {uid}:
+                return dict(restarting=False)
+            restart = self._restarter('换主人')
+            _, old = self._bind(lambda doc: doc.update(owner=uid, owner_name=name, owner_pronoun=pronoun), '主人')
+            if not self._tell_bound_files(owner=uid):
+                # Contacts and moderation stay shut while they name somebody else, so nothing may change by halves.
+                back = self._tell_bound_files(owner=old['owner'])
+                try:
+                    with liveconfig._directory(a.home) as (fd, _):
+                        _replace(fd, liveconfig._CONFIG, old, liveconfig._LIMIT, lambda: True)
+                except (OSError, ValueError):
+                    back = False
+                self._leave(restart, '原来的设置')
+                check(back, '没有换成，原来的设置也没能全放回去。等她重启完，再选一次主人', 409)
+                raise Problem('没有换成，还是原来的主人。她正在重启，半分钟后再试', 409)
+            return self._leave(restart, '主人')
+
+    def _bound_owners(self):
+        """Who the other two files name. One that cannot be read is found here, before anything changes."""
+        found = set()
+        for path in self._bound_files():
             try:
                 doc = emoji_library._load(path)
-                if doc['bot'] == self.app.bot and type(doc['rooms']) is list:
-                    emoji_library._write(path, raw(dict(doc, rooms=rooms)))
+                if doc['bot'] == self.app.bot:
+                    found.add(doc['owner'])
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                raise Problem(f'{path.name} 读不了，先修好它才能换主人', 409) from None
+        return found
+
+    def _bound_files(self):
+        home = self.app.home
+        return home/'directory'/'relationships.json', home/'moderation-policy.json'
+
+    def owner_summary(self):
+        a = self.app
+        uid = str(a.july)
+        if not uid or not a.live:
+            return None
+        avatar = a.directory.avatar(a.rooms[0], 'u:'+uid) if a.rooms else ''
+        return dict(tail=uid[-4:] if len(uid) > 4 else '',
+                    avatar=avatar if re.fullmatch(r'/media/[a-f0-9]{64}', avatar) else '')
+
+    def _tell_bound_files(self, **fields):
+        """Two more files name the owner, and for older releases the exact list of groups."""
+        done = True
+        for path in self._bound_files():
+            try:
+                doc = emoji_library._load(path)
+                if doc['bot'] == self.app.bot and ('rooms' not in fields or type(doc['rooms']) is list):
+                    emoji_library._write(path, raw(dict(doc, **fields)))
             except FileNotFoundError:
                 pass
             except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
-                logging.getLogger(__name__).warning('旧版本用的群名单没有更新：%s', type(exc).__name__)
+                done = False
+                logging.getLogger(__name__).warning('绑定文件没有更新：%s', type(exc).__name__)
+        return done

@@ -1047,7 +1047,7 @@ class Studio:
             paid=api_profiles.paid_route(self.home,self.controls)
             if paid:
                 model_link.update(available=True,selected='api',activeModel=paid[0]['model'])
-        return dict(self.health(),owner_name=owner_info.name,owner_pronoun=owner_info.pronoun,
+        return dict(self.health(),owner_name=owner_info.name,owner_pronoun=owner_info.pronoun,owner=self.chats.owner_summary(),
                     forge=self.forge.snapshot(),modelLink=model_link,now=now,settings=self.settings,relation=self.settings['relationship'],
                     providers=controls.configured(self.home,self.controls),apiProfiles=controls.public_profiles(self.home,self.controls),
                     controls=controls.visible(self.controls),controlDefaults=controls.visible(controls.DEFAULTS),controlVersion=controls.version(self.controls),defaults=DEFAULTS,zones=ZONES,phases=SCHEDULE,rooms=rooms,current=current,
@@ -1112,6 +1112,7 @@ class Studio:
         if route=='chat-choices':return self.chats.choices(p)
         if route=='chat-groups':return self.chats.choose_groups(p)
         if route=='chat-friend':return self.chats.friend(p)
+        if route=='chat-owner':return self.chats.owner(p)
         room=p.get('room','')
         check(type(room) is str)
         if route.startswith('forge-'):
@@ -1316,6 +1317,8 @@ class Studio:
             check(not room or room in self.rooms,'该群已不在授权范围内，请重新打开工作台',409)
             return self.state(room)
         if route=='settings':
+            # A new name for the owner counts from the next start, and a persona with that name in it would prevent it.
+            check(not self.plan or 'persona' not in p['patch'] or liveconfig.exists_unchanged(self.home,self.plan),'她正在重启，稍后再改',409)
             before=self.settings
             self._save_settings(p['patch'])
             stopped=before['auto'] and not self.settings['auto']

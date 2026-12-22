@@ -622,12 +622,16 @@ class DevAgent:
 
     def owner_asked(self, job_id) -> bool:
         """True when the owner started this job: from the workbench, or by asking
-        in a chat (private or group) as the owner. Her ask is her approval."""
+        in a chat (private or group) as the owner. Her ask is her approval.
+        Somebody who became the owner later did not approve what they asked before."""
         with self._lock:
             job = self._find(job_id) if isinstance(job_id, str) else None
             origin = (job or {}).get("origin") or {}
         if origin.get("kind") == "workbench":
             return origin.get("via") != "phone"
+        return self._from_owner(origin) and job.get("by_owner") is True
+
+    def _from_owner(self, origin: dict) -> bool:
         owner = str(self.owner or "")
         return bool(owner) and origin.get("kind") in ("private", "group") and str(origin.get("peer") or "") == owner
 
@@ -666,7 +670,7 @@ class DevAgent:
         now = self._now()
         job = {
             "id": secrets.token_hex(5), "goal": goal.strip()[:MAX_GOAL_CHARS], "kind": kind,
-            "origin": copy.deepcopy(origin), "incident_id": incident_id, "incident": incident,
+            "origin": copy.deepcopy(origin), "by_owner": self._from_owner(origin), "incident_id": incident_id, "incident": incident,
             "signature": incident_signature(incident) if incident else "",
             "state": "queued", "step": 0, "summary": "", "needs": "", "not_before": 0,
             "created_at": now, "updated_at": now, "steps": [], "published": [],

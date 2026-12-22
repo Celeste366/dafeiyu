@@ -1,6 +1,7 @@
 // Stand-in for the local service in scripts/ui_preview.py. It only changes the synthetic state in memory.
 const wait = ms => new Promise(r => setTimeout(r, ms));
 export function createApi(data) {
+  data.owner_name ??= '小满'; data.owner_pronoun ??= '她'; data.owner ??= {tail: '1000', avatar: ''};
   const {inbox, record} = privateChats(data);
   const w = data.responses['ws-state'], reply = data.responses;
   const other = room => ({...data.current, moderation: orderElsewhere(data, room), ...data.rooms.find(r => r.room === room), lines: reply.lines?.[room] || data.current.lines, room});
@@ -82,6 +83,7 @@ function chatRoutes(data, reply) {
   return {
     'chat-choices': ({kind}) => { if (data.connected === false) throw Error('QQ 没连上，读不到名单'); return kind === 'groups' ? {groups, max: 128} : {friends, others: p.others, partial: p.partial, accepting: reply.inbox?.accepting !== false}; },
     'chat-groups': ({chosen}) => { const was = groups.filter(g => g.on).map(g => g.id); groups.forEach(g => { g.on = chosen.includes(g.id); }); return {restarting: was.join() !== groups.filter(g => g.on).map(g => g.id).join()}; },
+    'chat-owner': ({id, name, pronoun}) => { const f = id ? friends.find(x => x.id === id) : friends.find(x => x.owner); friends.forEach(x => { x.owner = x === f; }); Object.assign(data, {owner_name: name, owner_pronoun: pronoun, owner: {tail: f.tail, avatar: ''}}); return {restarting: true}; },
     'chat-friend': ({id, on, others}) => { if (others !== undefined) p.others = others; else friends.find(f => f.id === id).on = on; return {friends, others: p.others, partial: false, accepting: reply.inbox?.accepting !== false}; },
   };
 }

@@ -77,3 +77,8 @@
   .leaf { min-height: 0; margin: 0 20px; padding-top: 22px; background-position: 0 22px; background-size: 100% calc(100% - 22px); } .leaf + .leaf { padding-top: 32px; background-position: 0 0; background-size: 100%; } .leaf + .leaf:empty { display: none; }
 }
 @media (min-width: 800px) and (max-width: 980px) { .leaf { margin-inline: 18px; } .people { grid-template-columns: minmax(0, 1fr); } }
+
+/* 主人 */
+#sheet .row .main > .cut { display: block; }
+.owner-list { max-height: min(46dvh, 380px); margin: 12px -10px 0; padding: 0 10px; overflow: auto; overscroll-behavior: contain; }
+.owner-pick > p { margin-bottom: 14px; color: var(--label2); }

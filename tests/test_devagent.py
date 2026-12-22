@@ -987,6 +987,13 @@ class PatchUpdateFlowTest(Base):
         job = agent._find(agent.submit("probe", origin={"kind": "private", "peer": ""}))
         self.assertFalse(agent.owner_asked(job["id"]))
         self.assertFalse(agent.owner_asked("missing"))
+        # Asked as somebody else, and made the owner later: that still waits for a yes on the Mac.
+        agent.owner = "100"
+        early = agent.submit("probe", origin={"kind": "group", "peer": "200"})
+        mine = agent.submit("probe", origin={"kind": "group", "peer": "100"})
+        self.assertEqual([agent.owner_asked(i) for i in (early, mine)], [False, True])
+        agent.owner = "200"
+        self.assertEqual([agent.owner_asked(i) for i in (early, mine)], [False, False])
 
     def test_a_job_from_a_phone_never_changes_her_code_without_the_mac(self):
         class Gated(FakeUpdates):

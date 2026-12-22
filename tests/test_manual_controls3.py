@@ -35,7 +35,7 @@ class ManualControls(unittest.TestCase):
         self.addCleanup(app.shutdown)
         app.rooms, app.bot = [ROOM], BOT
         app.path = self.home/f'chat-{BOT}.sqlite'
-        app.directory = NS(base=self.home, group=lambda *_: {}, enrich=lambda *_: None, recovered={})
+        app.directory = NS(base=self.home, group=lambda *_: {}, avatar=lambda *_: '', enrich=lambda *_: None, recovered={})
         app.moderator = NS(status=lambda _: {}, revoke=lambda: None)
         app.live_allowed = lambda _: True
         app.share_allowed = lambda _: True
