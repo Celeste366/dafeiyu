@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import hmac
 import fcntl
 import stat
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -22,6 +22,7 @@ import webbrowser
 from zoneinfo import ZoneInfo, available_timezones
 
 from . import owner as owner_info
+from .loopback import ThreadingHTTPServer
 from . import outside
 from . import forge, snow_tools, research, recall, controls, biography, moderation, evolution, media_repair, preview_image, private_inbox, room_context, public_feed, directory as presentation, emoji_library, liveconfig, live, onebot, discovery, events, memory, rhythm, voice, voice_lines, stickers, carry_closeness
 from .anthropic import ClaudeModel
@@ -339,6 +340,8 @@ class Studio:
             raise
 
     def _open(self):
+        from .chats import Chats
+        self.chats=Chats(self)
         display={}
         self.wiring,self.plan=liveconfig.load(self.home,display=display)
         p=self.plan or {}
@@ -1106,6 +1109,9 @@ class Studio:
 
     def action(self,route,p):
         check(type(p) is dict and not self.stop.is_set(),'服务已关闭',409)
+        if route=='chat-choices':return self.chats.choices(p)
+        if route=='chat-groups':return self.chats.choose_groups(p)
+        if route=='chat-friend':return self.chats.friend(p)
         room=p.get('room','')
         check(type(room) is str)
         if route.startswith('forge-'):
@@ -1558,7 +1564,7 @@ class Handler(BaseHTTPRequestHandler):
         if route in ('phone-state','phone-switch','phone-pair','phone-remove'):
             check(getattr(a,'phones',None),'手机访问暂时不可用',409)
             return a.phones.mac(route,p)
-        if route in ('model-options','profile-models','profile-test','lookup-check'):
+        if route in ('model-options','profile-models','profile-test','lookup-check','chat-choices'):
             # A slow catalog request must not delay live state or pause actions.
             return a.action(route,p)
         with a.mutex:
