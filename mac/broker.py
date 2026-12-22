@@ -303,7 +303,7 @@ class Broker:
                     sock.set_inheritable(False)
                     require(sock.family == socket.AF_UNIX and sock.type == socket.SOCK_STREAM
                             and not sock.getpeername() and not sock.getsockname())
-                    sock.settimeout(1)
+                    sock.settimeout(5)  # as long as the caller allows itself, or a busy Mac loses the call
                     if not self.slots.acquire(False):
                         send(sock, error='隔离服务正忙。')
                         continue

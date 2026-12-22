@@ -112,6 +112,9 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(old,c.load(self.a.home))
         self.assertEqual(old,self.a.controls)
         self.assertEqual(len(list(self.a.home.glob('profile-*.secret'))),1)
+        with patch.object(c.emoji_library,'_write',fail):
+            self.assertRaises(OSError,self.op,name='另一套')
+        self.assertEqual(len(list(self.a.home.glob('profile-*.secret'))),1)
 
 class ProfileTestRoute(unittest.TestCase):
     """测试连接：只经网关发一次极小请求，不改变当前配置。"""

@@ -18,7 +18,7 @@ import threading
 import time
 from zoneinfo import ZoneInfo
 
-from . import bili_card, conversation_flow, member_details, bridge, curiosity, events, learning, limits, media_repair, memory, onebot, pacing, qq, qq_media, rhythm, turns
+from . import bili_card, commands, conversation_flow, member_details, bridge, curiosity, events, learning, limits, media_repair, memory, onebot, pacing, qq, qq_media, rhythm, turns
 from .model import ModelError
 from .engine import Config
 
@@ -344,6 +344,12 @@ class Live:
         if raw is None:
             return False
         room, uid = raw['group_id'], raw['user_id']
+        if not event.get('_notice') and commands.blocked(self.app, raw.get('message'), group=True):
+            if not history:
+                with self._cv:
+                    self._idle.pop(room, None)  # people are around, so it is no time to open a topic
+                self.last_received = time.monotonic()
+            return False
         if isinstance(event.get('_display'),str):
             raw['_display']=event['_display'][:80]
         if event.get('_notice') in ('poke','recall'):

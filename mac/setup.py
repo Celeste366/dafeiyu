@@ -237,7 +237,7 @@ def save(root, files):
                 # Keep unrelated settings and profile slots. Never opt into a paid fallback.
                 options = controls.load(home)
                 if options['route'] != 'subscription':
-                    options.pop('mate')
+                    options = {k: v for k, v in options.items() if k not in controls.SIDE}
                     options['route'] = 'subscription'
                     files = {'controls.json': json.dumps(options, ensure_ascii=False).encode(), **files}
             _publish(home, files, previous)

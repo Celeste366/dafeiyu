@@ -43,7 +43,7 @@ def openai_api(home,c):
 BASE='gpt-6.1-terra'
 DEFAULTS=dict(route='auto',retry=True,cooldown=600,stickers='lively',lookup='adaptive',casual=True,tone=True,oldvoice=True,
               threads=True,writer=True,mate=False,bili_card=True,background=True,recipes=True,collect=True,review=True,
-              moderateMute=True,moderateRecall=True,moderateRelease=True,
+              moderateMute=True,moderateRecall=True,moderateRelease=True,shield=True,
               channelModel=BASE,apiModel=BASE,apiProfiles=[],apiProfile='',**PROVIDERS)
 MODELS={'channelModel':'subscription','apiModel':'api'}
 
@@ -61,6 +61,7 @@ def version(data):
 def validate(d):
     if type(d) is not dict:raise ValueError()
     if 'mate' not in d:d=dict(d,mate=DEFAULTS['mate'])
+    if 'shield' not in d:d=dict(d,shield=DEFAULTS['shield'])
     if 'bili_card' not in d:d=dict(d,bili_card=DEFAULTS['bili_card'])
     if 'writer' not in d:d=dict(d,writer=DEFAULTS['writer'])
     if 'oldvoice' not in d:d=dict(d,oldvoice=DEFAULTS['oldvoice'])
@@ -102,25 +103,30 @@ def edit_profile(app,p):
     ident=api_profiles.mutate(app.home,app.controls,p,commit)
     return dict(saved=True,version=version(app.controls),id=ident)
 
-def _mate(home):
-    path=home/'mate.json'
-    return os.path.lexists(path) and emoji_library._load(path)['on'] is True
+# Older builds refuse unknown keys in controls.json, so a rollback must not meet these there.
+SIDE=dict(mate='mate.json',shield='shield.json')
+
+def _side(home,k):
+    path=home/SIDE[k]
+    if not os.path.lexists(path):return DEFAULTS[k]
+    on=emoji_library._load(path)['on']
+    return on if type(on) is bool else DEFAULTS[k]
 
 def _store(home,d):
-    # Older builds refuse unknown keys in controls.json, so a rollback must not meet `mate` there.
-    mate=home/'mate.json'
     path=home/'controls.json'
-    changed=d['mate']!=_mate(home)
+    changed=[k for k in SIDE if d[k]!=_side(home,k)]
     previous=None
     if changed and os.path.lexists(path):
         with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as fp:
             previous=fp.read()
-    kept={k:v for k,v in d.items() if k!='mate'}
+    kept={k:v for k,v in d.items() if k not in SIDE}
     emoji_library._write(path,json.dumps(kept,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())
-    if changed:
+    for i,k in enumerate(changed):
         try:
-            emoji_library._write(mate,json.dumps(dict(on=d['mate'])).encode())
+            emoji_library._write(home/SIDE[k],json.dumps(dict(on=d[k])).encode())
         except (OSError,ValueError):
+            for done in changed[:i]:
+                emoji_library._write(home/SIDE[done],json.dumps(dict(on=not d[done])).encode())
             if previous is None:
                 path.unlink()
             else:
@@ -132,7 +138,7 @@ def _store(home,d):
 def load(home):
     path=home/'controls.json'
     data=validate(emoji_library._load(path)) if os.path.lexists(path) else dict(DEFAULTS)
-    data['mate']=_mate(home)
+    data.update({k:_side(home,k) for k in SIDE})
     return data
 
 # These fields are read by the gateway, including the paid fallback policy.

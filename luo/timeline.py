@@ -2,7 +2,7 @@
 from contextlib import closing
 import hashlib,json,re,sqlite3,threading,time
 from itertools import islice
-from . import qq,emoji_library,memory
+from . import commands,qq,emoji_library,memory
 
 def safe(x,n=64):
     if not isinstance(x,str) or re.search(r'(?i)https?:|file:|base64|sk-|cookie|token|[\\/]|[\x00-\x1f]|\[cq:',x):return ''
@@ -98,6 +98,7 @@ class Timeline:
         scope=channel(room,uid);mid=identity(event.get('message_id'))
         if not mid:return
         body=event.get('message',event.get('raw_message'))
+        if not event.get('_notice') and commands.blocked(self.app,body,group=not uid):return
         if type(body) is str:body=list(islice(qq._cq(body),128))
         if not isinstance(body,list):return
         items=[]

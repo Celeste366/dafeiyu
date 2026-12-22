@@ -63,6 +63,29 @@ class MateSwitch(unittest.TestCase):
         self.assertEqual(controls.load(self.app.home), self.app.controls)
         self.save(mate=True, tone=False)
 
+    def test_shield_is_on_until_switched_off_and_stays_out_of_the_shared_file(self):
+        self.assertIs(controls.load(self.app.home)['shield'], True)
+        self.assertNotIn('shield', self.save(tone=False))
+        self.assertFalse((self.app.home/'shield.json').exists())
+        self.assertNotIn('shield', self.save(shield=False))
+        self.save(tone=True)
+        self.assertIs(controls.load(self.app.home)['shield'], False)
+        self.save(shield=True)
+        self.assertIs(controls.load(self.app.home)['shield'], True)
+        with self.assertRaises(ValueError):
+            self.save(shield='yes')
+
+    def test_both_side_files_roll_back_together(self):
+        write = controls.emoji_library._write
+        def fail_shield(path, value):
+            if path.name == 'shield.json':
+                raise OSError('fixture')
+            write(path, value)
+        with patch.object(controls.emoji_library, '_write', fail_shield):
+            with self.assertRaises((ValueError, OSError)):
+                self.save(mate=True, shield=False, tone=False)
+        self.assertEqual(controls.load(self.app.home), self.app.controls)
+
     def test_stale_form_keeps_it_and_bad_values_fail(self):
         self.save(mate=True)
         form = {k: v for k, v in self.app.controls.items() if k != 'mate'}

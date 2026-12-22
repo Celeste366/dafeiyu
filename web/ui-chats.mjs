@@ -1,6 +1,6 @@
 // 和谁聊: every group and friend her QQ has, and which of them she talks to. Groups change together, after a restart. People change at once.
 import {html, attr} from './ui-dom.mjs';
-import {button, empty, group, picture, row, said, search, text, waiting} from './ui-kit.mjs';
+import {button, empty, group, picture, row, said, search, text, toggle, waiting} from './ui-kit.mjs';
 import {icon} from './ui-icons.mjs';
 import {local} from './ui-bubbles.mjs';
 
@@ -56,6 +56,10 @@ function friends(app) {
       {key: 'friends', aside: text('刷新', 'chats-again'), note: partial ? 'QQ 没有给出好友名单，这里先列出找过她的人。' : '关掉以后马上生效，对方再发来的消息她不看也不存。'})}`;
 }
 
+/** Counts in groups and private chats alike, the owner's own messages included. */
+const shield = app => group('', toggle(app, 'controls.shield', '不理命令和代码', {sub: '#sl、/help 这类命令，还有伪装成系统消息的代码。'}),
+  {key: 'shield', note: '群聊和私聊都算，你发的也一样。她不看、不回，也不记。平常说话不受影响，用大白话让她改自己照样行。'});
+
 export default {
   title: '和谁聊',
   unsaved: app => { const {added, removed} = changes(app.ui); return Boolean(added.length || removed.length); },
@@ -67,7 +71,7 @@ export default {
         : failed ? group('', empty('名单没读到', failed, button('再试一次', 'chats-again'))) : waiting('正在问 QQ…');
     return {body: html`<div class="page chats">
         <div class="chats-kind" data-key="kind"><span class="seg" role="radiogroup" aria-label="看哪一种">${KINDS.map(([v, name]) => html`<label><input type="radio" name="chats-kind" value="${v}" data-change="chats-kind"${attr('checked', v === kind)}><span>${name}</span></label>`)}</span></div>
-        ${ui[kind] && failed ? html`<p class="quiet bad-text" data-key="stale">刚才没刷新成：${failed}</p>` : ''}${body}</div>`,
+        ${ui[kind] && failed ? html`<p class="quiet bad-text" data-key="stale">刚才没刷新成：${failed}</p>` : ''}${gone(app) ? '' : shield(app)}${body}</div>`,
       tools: !gone(app) && kind === 'groups' && (added.length || removed.length) ? html`${said(app, 'chats-save')}${button('取消', 'chats-undo', '', {disabled: busy})}${button('保存', 'chats-save', '', {cls: 'go', busy})}` : ''};
   },
   actions: {

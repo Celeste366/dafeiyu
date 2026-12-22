@@ -138,10 +138,11 @@ def mutate(home,data,p,commit):
     try:
         commit(updated)
     except Exception:
+        from .controls import SIDE
         # Never remove a key after the atomic swap, even when readback failed.
         if key:
             try:
-                if private._load(home/'controls.json')=={k:v for k,v in data.items() if k!='mate'}:dest.unlink()
+                if private._load(home/'controls.json')=={k:v for k,v in data.items() if k not in SIDE}:dest.unlink()
             except FileNotFoundError:
                 if not os.path.lexists(home/'controls.json'):dest.unlink(missing_ok=True)
             except (OSError,ValueError):pass

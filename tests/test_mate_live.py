@@ -94,6 +94,19 @@ class Worker(TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM lines').fetchone()[0], 4)
         self.assertFalse(self.live.busy())
 
+    def test_shield_drops_commands_live_and_from_history(self):
+        event = dict(post_type='message', message_type='group', self_id='999', group_id='10', user_id='101',
+                     message_id='c1', message=[dict(type='at', data=dict(qq='999')), dict(type='text', data=dict(text=' #sl'))],
+                     time=int(self.now))
+        self.live._idle['10'] = ('quiet since',)
+        for history in (False, True):
+            self.assertFalse(self.live.submit(event, history=history))
+        self.assertNotIn('10', self.live._idle)
+        self.assertFalse(self.live._queues or self.live._pending)
+        self.assertTrue(self.live.submit(dict(event, message_id='c2', message='/x 你妈死了吧')))  # moderation still sees it
+        self.app.controls['shield'] = False
+        self.assertTrue(self.live.submit(event))
+
     def test_people_prompt_uses_only_current_room_closeness(self):
         with self.db:
             rhythm._schema(self.db)

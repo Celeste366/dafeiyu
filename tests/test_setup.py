@@ -1,6 +1,7 @@
 """The wizard only ever sees a disposable root and synthetic input."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import secrets
@@ -76,6 +77,8 @@ class Setup(unittest.TestCase):
         self.assertEqual(plan['provider']['base'], setup.GATEWAY)
         self.assertEqual(setup.controls.load(self.home)['route'], 'subscription')
         self.assertTrue(plan['provider']['key'] and plan['provider']['key'] != self.access)
+        kept = json.loads((self.home / 'controls.json').read_text())
+        self.assertFalse(set(setup.controls.SIDE) & set(kept), 'an older build refuses the file')
         with patch.object(setup.links, 'find_node', return_value=None):
             self.check('node_missing')
             with patch.object(setup.controls.api_profiles, 'paid_route', return_value=({'model':'fixture'}, self.key)):

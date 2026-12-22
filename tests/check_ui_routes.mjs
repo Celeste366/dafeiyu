@@ -296,6 +296,17 @@ async function actions() {
     assert.deepEqual(await calls(), [['chat-owner', {name: '蓝莓大王', pronoun: '他', id: 'f1'}]]);
     await page.evaluate(() => { window.localView.connected = false; });
   });
+  await step('check the same owner again', 'her/persona', async () => {
+    await page.evaluate(() => { window.localView.connected = true; app.ownerAway = null; app.draw(); });
+    await page.getByRole('button', {name: '更换'}).click();
+    await page.getByRole('button', {name: '换成别人'}).click();
+    await page.locator('#sheet .owner-list button').filter({hasText: '现在的主人'}).click();
+    await page.locator('#sheet').getByRole('button', {name: '保存'}).click();
+    await ask.getByRole('button', {name: '核对'}).click();
+    await page.locator('#sheet').waitFor({state: 'hidden'});
+    await page.locator('[data-key=owner]').getByText('正在重启').waitFor();
+    await page.evaluate(() => { window.localView.connected = false; app.ownerAway = null; app.draw(); });
+  });
   await step('change the line only after a yes', 'settings/model', async () => {
     const now = await page.locator('input[name="route"]:checked').inputValue(), next = now === 'subscription' ? 'auto' : 'subscription';
     const radio = page.locator(`input[name="route"][value="${next}"]`);

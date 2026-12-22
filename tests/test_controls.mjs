@@ -11,6 +11,7 @@ import memory from '../web/ui-memory.mjs';
 import emoji from '../web/ui-emoji.mjs';
 import groups from '../web/ui-groups.mjs';
 import usage from '../web/ui-usage.mjs';
+import chats from '../web/ui-chats.mjs';
 import {advanced, advancedActions} from '../web/ui-advanced.mjs';
 import {grants} from '../web/ui-skill-grants.mjs';
 
@@ -105,13 +106,13 @@ const controlsWrite = (controls, version = VERSION, credentials) => ['controls',
 await check('settings panels have one owner per control', () => {
   const {app, calls} = setup();
   app.S.settings.voiceLines = ['一句 "<示例>"'];
-  const html = Object.fromEntries(Object.entries({model, voice, memory, emoji, groups, usage}).map(([name, page]) => [name, shown(page, app)]));
+  const html = Object.fromEntries(Object.entries({model, voice, memory, emoji, groups, usage, chats}).map(([name, page]) => [name, shown(page, app)]));
   html.tools = String(grants(app));
   const owners = {
     route: ['model', 'data-change="route"'], retry: ['model', 'data-change="retry"'],
     cooldown: ['model'], channelModel: ['model', 'data-change="channelModel"'], lookup: ['tools'],
     casual: ['voice'], stickers: ['emoji'], collect: ['emoji'], review: ['emoji'],
-    background: ['memory'], recipes: ['memory'], moderateMute: ['groups'], moderateRecall: ['groups'], moderateRelease: ['groups'],
+    background: ['memory'], recipes: ['memory'], moderateMute: ['groups'], moderateRecall: ['groups'], moderateRelease: ['groups'], shield: ['chats'],
   };
   for (const [name, [owner, tag = 'data-save="controls.' + name + '"']] of Object.entries(owners)) {
     assert.deepEqual(Object.keys(html).filter(page => html[page].includes(tag)), [owner]);
@@ -269,9 +270,9 @@ await check('duplicate model save blocked while first POST is pending', async ()
 await check('immediate switches save only changed keys in order without confirmation', async () => {
   const {app, calls, asked} = setup();
   const targets = {background: false, recipes: false, casual: false, stickers: 'quiet', collect: false, review: false,
-    moderateMute: false, moderateRecall: false, moderateRelease: false, lookup: 'off'};
+    moderateMute: false, moderateRecall: false, moderateRelease: false, shield: false, lookup: 'off'};
   Object.assign(app.S.controls, {background: true, recipes: true, casual: true, stickers: 'lively', collect: true,
-    review: true, moderateMute: true, moderateRecall: true, moderateRelease: true, lookup: 'adaptive'});
+    review: true, moderateMute: true, moderateRecall: true, moderateRelease: true, shield: true, lookup: 'adaptive'});
   const jobs = Object.entries(targets).map(([key, value]) => app.save('controls.' + key, value));
   assert.deepEqual(await Promise.all(jobs), jobs.map(() => true));
   assert.deepEqual(calls, Object.entries(targets).map(([key, value], i) => controlsWrite({[key]: value}, VERSION + i)));

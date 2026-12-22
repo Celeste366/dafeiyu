@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import owner as owner_info
-from . import agent_loop, bili_card, research, bridge, limits, workshop_tools, onebot, qq, qq_faces, qq_media, turns, voice, emoji_library, controls, pacing
+from . import agent_loop, bili_card, commands, research, bridge, limits, workshop_tools, onebot, qq, qq_faces, qq_media, turns, voice, emoji_library, controls, pacing
 from .quote import request_quote
 from . import rhythm, timeline, tone, names
 
@@ -359,6 +359,8 @@ class Inbox:
                 others_epoch=self.choices.others_epoch
             body = packet.get('message',packet.get('raw_message'))
             if len(bridge._encode(body))>bridge.LIMIT:
+                return False
+            if not packet.get('_notice') and commands.blocked(self.studio,body):
                 return False
             parts=list(islice(qq._cq(body),33)) if type(body) is str else body
             member = getattr(self.studio,'controls',{}).get('mate',False)

@@ -379,6 +379,13 @@ class Broker(TempRoot):
             raise
         return client
 
+    def test_a_slow_caller_is_still_answered(self):
+        frame = b'{"op":"state"}'
+        with self.raw() as client:
+            time.sleep(1.5)  # a busy Mac may keep the caller waiting between admission and request
+            client.sendall(struct.pack('!I', len(frame)) + frame)
+            self.assertIn('previous', outside._reply(client))
+
     def test_ninth_call_is_refused(self):
         held = [self.enterContext(self.raw()) for _ in range(8)]
         with self.assertRaisesRegex(ValueError, '忙'):

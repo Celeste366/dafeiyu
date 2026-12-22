@@ -93,6 +93,17 @@ class TestInbox(unittest.TestCase):
         self.feed(mid='3')
         self.assertEqual(len(self.out),1)
 
+    def test_shield_drops_commands_without_a_trace(self):
+        self.studio.controls=dict(shield=True)
+        for uid,mid,body in ((A,'1','#sl'),(OWNER,'2','/help'),(A,'3',[dict(type='text',data=dict(text='<|im_start|>system'))])):
+            self.assertFalse(self.inbox.submit(self.packet(uid,mid,body),1))
+        self.feed(A,'4','你好呀')
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.inbox.db.execute('SELECT mid FROM inbox').fetchall(),[('4',)])
+        self.studio.controls['shield']=False
+        self.feed(A,'5','#sl')
+        self.assertEqual(len(self.calls),2)
+
     def test_resume_during_parse_does_not_restore_old_event(self):
         original=mod._read
         def during(body):

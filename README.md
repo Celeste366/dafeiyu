@@ -12,6 +12,7 @@
 
 [先试玩](#先看看) · [看她接梗](#她会什么) · [装起来](#装起来) · [安全](SECURITY.md) · [配置说明](docs/CONFIG.md)
 
+[![版本](https://img.shields.io/github/v/release/Dream-of-July/dafeiyu?label=%E7%89%88%E6%9C%AC&color=0f2a52)](https://github.com/Dream-of-July/dafeiyu/releases/latest)
 ![macOS](https://img.shields.io/badge/macOS-Apple_Silicon-1d3566)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-2566b4)
 ![依赖](https://img.shields.io/badge/Python_依赖-0-2f7fc9)
@@ -95,11 +96,14 @@ python3 scripts/ui_preview.py --port 8000 --scenario live
 - **模型**　任选 ChatGPT 订阅、API 密钥或兼容 OpenAI 接口的本机地址。
 - **Node.js 22 以上**　用 ChatGPT 订阅或想让她改自己的代码时需要。
 
-**三步入群**
+**四步入群**
 
-1. 双击 `Setup.command`，按提示填她的 QQ、你的 QQ、要去的群和连接地址。
-2. 双击 `Install.command`，等待工作台自动打开 <http://127.0.0.1:18765>。
-3. 在「设置 → 模型」里连上模型，她就开始看群了。
+1. 到 [Releases](https://github.com/Dream-of-July/dafeiyu/releases/latest) 下载 `dafeiyu-1.0.0.zip` 并解压。上面已经用 Git 拿过的，直接用那个文件夹。
+2. 双击 `Setup.command`，按提示填她的 QQ、你的 QQ、要去的群和连接地址。
+3. 双击 `Install.command`，等待工作台自动打开 <http://127.0.0.1:18765>。
+4. 在「设置 → 模型」里连上模型，她就开始看群了。
+
+> 安装包没有苹果的开发者签名。双击时如果 macOS 拦下来，去「系统设置 → 隐私与安全性」，在最下面点「仍要打开」。每个 `.command` 第一次都要点一回。用 Git 拿的不会被拦。
 
 | 想做什么 | 双击哪个文件 |
 | --- | --- |
