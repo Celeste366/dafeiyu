@@ -327,14 +327,15 @@ class NativeIsolation(unittest.TestCase):
                                                             'name': 'fixture.txt'})
                         websocket_send(peer, dict(status='ok', retcode=0, echo=upload['echo'],
                                                   data={'file_id': 'fixture-sent'}))
-                    console = HTTPConnection(*workbench_address, timeout=6)
-                    try:
-                        console.request('GET', '/')
-                        response = console.getresponse()
-                        self.assertEqual(response.status, 200)
-                        self.assertEqual(response.read(), b'Windows workbench fixture')
-                    finally:
-                        console.close()
+                        # The receiver must still see the same connection when accepting the final receipt.
+                        console = HTTPConnection(*workbench_address, timeout=6)
+                        try:
+                            console.request('GET', '/')
+                            response = console.getresponse()
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(response.read(), b'Windows workbench fixture')
+                        finally:
+                            console.close()
                     result = wait(8)
                 broker.result(timeout=5)
                 errors.seek(0)
