@@ -400,7 +400,6 @@ class Inbox:
             # A message made only of a segment type we cannot parse still reaches her as its label.
             display_only=not images and not spoken and not other and not (member and not text)
             boundary=_boundary(spoken)
-            forget=not packet.get('_notice') and all(k in ('text','reply') for k in kinds) and person.forget_request(spoken)
             with self._lock:
                 if (self._admission!=admission or self._epoch.get(uid,0)!=epoch
                         or not self._accepting or not self.choices.allowed(uid,explicit=self.choices.others_epoch!=others_epoch)
@@ -418,7 +417,7 @@ class Inbox:
                 packet=packet if getattr(self.studio,'timeline',None) and not packet.get('_notice') else None,display_only=display_only,
                 notice='poke' if packet.get('_notice')=='poke' else '',
                 pace_plain=uid==str(self.studio.july) and all(k=='text' for k in kinds),
-                generation=generation,wire=transport,epoch=epoch,boundary=boundary,forget=forget,segments=workshop_tools.segments(parts),
+                generation=generation,wire=transport,epoch=epoch,boundary=boundary,segments=workshop_tools.segments(parts),
                 queued=time.monotonic(),stop=bool(boundary))
             if not self._allowed(job):
                 return False
@@ -627,7 +626,7 @@ class Inbox:
         with self._sql,self._lock,self.db:
             if not self._can_store(j):return
             cutoff=self._cutoff(j.uid)
-            if j.ts<=cutoff and not j.forget:
+            if j.ts<=cutoff:
                 self.db.execute("""INSERT OR IGNORE INTO inbox(uid,mid,ts,text,status)
                                 VALUES(?,?,?,'','skipped')""",(j.uid,j.mid,j.ts))
                 return
@@ -647,16 +646,9 @@ class Inbox:
             if j.boundary=='resume':
                 self.db.execute('DELETE FROM inbox_refusals WHERE peer=?',(peer,))
                 self._refusals.discard(peer)
-            rows = [] if j.forget else self.db.execute("""SELECT text,answer,mid,receipt FROM inbox WHERE uid=? AND mid<>?
+            rows = self.db.execute("""SELECT text,answer,mid,receipt FROM inbox WHERE uid=? AND mid<>?
                        AND status IN ('sent','silent') AND ts>=? ORDER BY rowid DESC LIMIT 6""",
                        (j.uid,j.mid,max(j.ts-86400,cutoff+1))).fetchall()
-        if j.forget:
-            # Never nest a chat write inside an inbox transaction or lock.
-            path=self.studio.path
-            if path.is_symlink():raise ValueError('invalid chat store')
-            with closing(sqlite3.connect(path.as_uri()+'?mode=rw',uri=True,timeout=4)) as db:
-                person.forget_all(self.studio,db,j.uid,j.ts,private=True)
-            return []
         timeline=getattr(self.studio,'timeline',None)
         if timeline is not None and j.packet is not None:
             try:
@@ -801,7 +793,6 @@ class Inbox:
             recent=[dict(human=t[:400],answer=a[:400]) for t,a in reversed(rows)],
             text=text,images=len(imgs),topics=[] if hasattr(self.studio,'controls') else self._topics(j.uid),
             preferences={k:v for k,(v,_) in self._preferences(j.uid).items()})
-        if j.forget:payload['why']=person.FORGOT
         if j.quoted:payload['quoted']=quoted or dict(unavailable=True)
         if notice:payload['notice']=dict(kind='poke',note='对方在私聊里戳了戳你，不是文字消息。可以回一句、戳回去，也可以不理（move 用 pass）。')
         pool = self.pool()

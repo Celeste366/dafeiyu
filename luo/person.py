@@ -187,20 +187,6 @@ def _rooms_of(db, uid):
                                      UNION SELECT room FROM handles WHERE user=?""", (uid, uid))]
 
 
-_FORGET = re.compile(
-    r'(?:请|麻烦|快|就)*(?:忘掉我|把我忘掉|忘掉关于我的(?:一切|所有事|全部|事)|'
-    r'(?:忘掉|忘记|删掉|删除|清掉|清除)(?:关于|对)?我的(?:所有|全部|一切)?(?:印象|记录|记忆|信息|资料))(?:吧|谢谢)*')
-FORGOT = '他让你忘掉他的事，印象已经清掉了。'
-
-
-def forget_request(text, bot_name='大肥鱼'):
-    # Normalisation drops both question marks and literal quotation marks.
-    text = unicodedata.normalize('NFKC', text)
-    if any(c in """?'"<>\x60""" or unicodedata.category(c) in ('Pi', 'Pf', 'Ps', 'Pe') for c in text):
-        return False
-    return bool(_FORGET.fullmatch(turns.norm(text).removeprefix(turns.norm(bot_name))))
-
-
 def _room_names(directory, uid):
     """Keep the member's names separate from other people's in each room."""
     labels, others = defaultdict(set), defaultdict(set)
@@ -301,8 +287,10 @@ def forget(db, uid, bot, owner, cutoff, *, directory=None):
     return sorted(rooms)
 
 
-def forget_all(app, db, uid, cutoff, *, group=None, private=False):
-    """No chat write lock may be held while entering the private database."""
+def forget_all(app, db, uid, cutoff):
+    """The owner clears a person on the page. Nothing said in a chat may ever reach this.
+
+    No chat write lock may be held while entering the private database."""
     directory = getattr(app, 'directory', None)
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -314,14 +302,14 @@ def forget_all(app, db, uid, cutoff, *, group=None, private=False):
         # turns now, preserving room epochs so queued messages are still read.
         with app.live._cv:
             for turn in app.live.mate._items() if app.live.mate else ():
-                if turn.room == group or turn.room in rooms:
+                if turn.room in rooms:
                     turn.cancel = 'revoked'
         if directory:
             directory.relations.forget(uid, rooms)
         if inbox:
             inbox.forget(uid, cutoff)
     finally:
-        if inbox and not private:
+        if inbox:
             inbox.revoke(uid)
 
 

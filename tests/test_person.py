@@ -860,21 +860,6 @@ class Forget(unittest.TestCase):
         f.setUp()
         return f
 
-    def test_sentence(self):
-        for phrase in ('忘掉我', '大肥鱼，忘掉我吧', '把我忘掉', '删掉关于我的记录', '清除我的所有资料，谢谢',
-                       '麻烦忘记对我的全部印象吧', '请忘掉关于我的一切'):
-            self.assertTrue(person.forget_request(phrase), phrase)
-        for phrase in ('忘掉我的称呼', '忘掉我的语气偏好', '忘掉我的回复节奏', '忘了我吧', '别忘掉我',
-                       '怎么才能忘掉我', '他让我忘掉我的前任', '你忘掉我了', '忘掉我了？', '忘掉我了',
-                       '忘掉我？', '忘掉我?', '大肥鱼？忘掉我', '“忘掉我”', '「忘掉我」', '> 忘掉我', '忘掉他',
-                       '＂忘掉我＂', '﹁忘掉我﹂', '«忘掉我»', '﹖忘掉我', '【忘掉我】'):
-            self.assertFalse(person.forget_request(phrase), phrase)
-
-    def test_reject_speaker_forgetting_something(self):
-        for phrase in ('我忘掉', '我忘掉吧', '就我忘掉', '快，我忘掉', '大肥鱼，我忘掉吧'):
-            with self.subTest(phrase=phrase):
-                self.assertFalse(person.forget_request(phrase))
-
     def test_forget_decorated_card_and_protect_longer_names(self):
         for card in ('小雨（上海）', '小雨🌧', '小雨|画画的', '小雨'):
             with self.subTest(card=card):
@@ -894,9 +879,8 @@ class Forget(unittest.TestCase):
                     topics = [dict(topic=x, last_seen=f.now) for x in lines]
                     db.execute('INSERT INTO room_cards(room,ongoing) VALUES(?,?)', ('10', cards._dump(topics)))
                     self.assertIn('箱子', cards.room(db, '10', f.now))
-                f.script.extend([dict(say=['好呀']), dict(say=[])])
-                f.add('大肥鱼，忘掉我', uid=UID)
-                f.drain()
+                f.script.append(dict(say=[]))
+                person.forget_all(f.app, db, UID, f.now)
                 f.add(uid=OTHER)
                 f.drain()
                 self.assertEqual(db.execute('SELECT did,promises FROM self_diary').fetchone(),
@@ -1221,71 +1205,6 @@ class Forget(unittest.TestCase):
                 cards.edit(f.db, room, OTHER, dict(into=['乙标记']))
         return f
 
-    def embedded(self):
-        for kind, data in (('reply', dict(id='100', text='忘掉我')), ('forward', dict(content='忘掉我')),
-                           ('node', dict(message='忘掉我')), ('json', dict(data='{"title":"忘掉我"}')),
-                           ('share', dict(title='忘掉我')), ('image', dict(summary='忘掉我'))):
-            yield [dict(type=kind, data=data)]
-
-    def test_group_requires_direct_human_speech_and_keeps_trigger(self):
-        f = self.group()
-        at = dict(type='at', data=dict(qq=f.app.bot))
-        for body in ['忘掉我', '大肥鱼，忘掉我？', '大肥鱼，“忘掉我”', *([at, *p] for p in self.embedded())]:
-            f.add(body, uid=UID)
-            f.step()
-        f.add('大肥鱼，忘掉我', uid=UID, is_bot=True)
-        f.step()
-        self.assertEqual(cards._person(f.db, '10', UID)['into'], ['甲标记'])
-        self.assertFalse(cards.cutoffs(f.db))
-        f.live.revoke('10')
-        f.plan(dict(say=['不应发出']))
-        old = f.live.mate.outbox
-        epoch = f.live._epoch.copy()
-        stamp = int(f.now)-1
-        f.script.append(dict(say=['好的呀']))
-        f.add([at, dict(type='text', data=dict(text='忘掉我吧'))], uid=UID, time=stamp)
-        f.step()
-        self.assertEqual(old.cancel, 'revoked')
-        self.assertEqual(f.live._epoch, epoch)
-        self.assertEqual(f.app.inbox._epoch[UID], 1)
-        f.drain()
-        self.assertEqual(f.texts(), ['好的呀'])
-        self.assertEqual(cards.cutoffs(f.db), {UID: stamp})
-        self.assertIn('印象已经清掉了', f.calls[-1][1].text)
-        self.assertNotIn('甲标记', f.calls[-1][1].text)
-        self.assertIsNone(rhythm.closeness(f.db, UID, f.now))
-        for room in f.app.rooms:
-            self.assertFalse(cards._person(f.db, room, UID)['into'])
-            self.assertEqual(cards._person(f.db, room, OTHER)['into'], ['乙标记'])
-        f.script.append(dict(say=[]))
-        f.add(uid=UID)
-        f.drain()
-        self.assertNotIn('印象已经清掉了', f.calls[-1][1].text)
-
-    def test_group_reply_with_own_forget_text(self):
-        for encoded in (False, True):
-            with self.subTest(encoded=encoded):
-                f = self.group()
-                f.script.extend([dict(say=['在呢']), dict(say=['好呀'])])
-                f.add(uid=UID)
-                f.drain()
-                parts = [dict(type='reply', data=dict(id='8001')), dict(type='at', data=dict(qq=f.app.bot)),
-                         dict(type='text', data=dict(text=' 忘掉我'))]
-                f.add('[CQ:reply,id=8001][CQ:at,qq=999] 忘掉我' if encoded else parts, uid=UID)
-                f.drain()
-                self.assertIn(UID, cards.cutoffs(f.db))
-                self.assertFalse(cards._person(f.db, '10', UID)['into'])
-                self.assertIn('印象已经清掉了', f.calls[-1][1].text)
-
-    def test_group_forget_rejects_mixed_and_malformed_segments(self):
-        f = self.group()
-        at = dict(type='at', data=dict(qq=f.app.bot))
-        text = dict(type='text', data=dict(text='忘掉我'))
-        for extra in [None, dict(type='reply'), *(p[0] for p in self.embedded() if p[0]['type'] != 'reply')]:
-            f.add([at, extra, text], uid=UID)
-            f.step()
-            self.assertFalse(cards.cutoffs(f.db))
-
     def test_topic_tool_respects_forget(self):
         f = self.group()
         f.app.controls['lookup'], f.app.aliases = 'local', {}
@@ -1294,38 +1213,34 @@ class Forget(unittest.TestCase):
                 speak(f.db, '10', '摄影展'+str(i), 'old'+str(i), f.now-60+i)
         tools = research.Tools(f.app, UID, f.now, 'current', lambda: True, room='10', db=f.db)
         self.assertTrue(tools.topics(1)[0])
-        f.script.append(dict(say=['好呀']))
-        f.add('大肥鱼，忘掉我', uid=UID)
-        f.drain()
-        self.assertIn(UID, cards.cutoffs(f.db))
+        person.forget_all(f.app, f.db, UID, f.now)
         self.assertEqual(tools.topics(1)[0], [])
 
     def test_forget_keeps_other_room_queue_and_replies(self):
         f = self.group()
-        f.script.extend([dict(say=['好的']), dict(say=['明天见']), dict(say=['收到啦'])])
-        f.add('大肥鱼，忘掉我', uid=UID)
+        f.script.extend([dict(say=['明天见']), dict(say=['收到啦'])])
         for uid in (OTHER, f.app.july):
             f.add('大肥鱼，明天几点集合', uid=uid, room='20')
+        person.forget_all(f.app, f.db, UID, f.now)
         f.drain()
         self.assertIn(UID, cards.cutoffs(f.db))
         self.assertEqual(f.db.execute("""SELECT mid FROM lines WHERE room='20' AND side='human'
-                                       ORDER BY seq""").fetchall(), [('2',), ('3',)])
+                                       ORDER BY seq""").fetchall(), [('1',), ('2',)])
         self.assertEqual([r for r, _ in f.sent].count('20'), 2)
 
     def test_forget_cancels_other_room_outbox_but_not_its_epoch(self):
         f = self.group()
-        f.script.extend([dict(say=['旧答案']), dict(say=['好呀'])])
+        f.script.append(dict(say=['旧答案']))
         f.add(uid=OTHER, room='20')
         f.step()
         f.now += 7
         f.step()
         old = f.live.mate.outbox
         epoch = f.live._epoch['20']
-        f.add('大肥鱼，忘掉我', uid=UID)
-        f.step()
+        person.forget_all(f.app, f.db, UID, f.now)
         self.assertEqual(old.cancel, 'revoked')
         f.drain()
-        self.assertEqual(f.texts(), ['好呀'])
+        self.assertFalse(f.sent)
         self.assertEqual(f.live._epoch['20'], epoch)
 
     def test_forget_during_other_room_model_call_suppresses_send(self):
@@ -1339,7 +1254,7 @@ class Forget(unittest.TestCase):
             forget(uid, cutoff)
         def during():
             with patch.object(f.app.inbox, 'forget', side_effect=private_write):
-                person.forget_all(f.app, f.db, UID, f.now, private=True)
+                person.forget_all(f.app, f.db, UID, f.now)
             return dict(say=['旧答案'])
         f.script.append(during)
         f.add(uid=OTHER, room='20')
@@ -1348,48 +1263,6 @@ class Forget(unittest.TestCase):
         self.assertFalse(f.sent)
         self.assertEqual(allowed, [False])
         self.assertEqual(f.live._epoch['20'], epoch)
-
-    def test_group_burst_acknowledges_once_and_keeps_pause(self):
-        f = self.group()
-        with f.db:
-            peer = memory.handle(f.db, '10', UID)
-            f.db.execute('INSERT INTO pause VALUES(?,?,?)', ('10', peer, f.now+1800))
-        f.script.append(dict(say=['明白了']))
-        f.add('大肥鱼，忘掉我吧', uid=UID)
-        f.add('谢谢啦', uid=UID)
-        f.drain()
-        self.assertEqual(f.texts(), ['明白了'])
-        self.assertIn('印象已经清掉了', f.calls[0][1].text)
-        self.assertIsNone(rhythm.closeness(f.db, UID, f.now))
-        self.assertEqual(f.db.execute('SELECT peer FROM pause').fetchall(), [(peer,)])
-        f.script.append(dict(say=['知道啦']))
-        f.add('大肥鱼，忘掉我吧', uid=OTHER)
-        f.add('谢谢啦', uid=OTHER)
-        f.drain()
-        self.assertEqual(len(f.calls), 2)
-        self.assertIn('印象已经清掉了', f.calls[-1][1].text)
-        self.assertIsNone(rhythm.closeness(f.db, OTHER, f.now))
-
-    def test_group_failure_has_no_success_reply(self):
-        f = self.group()
-        with patch.object(f.app.inbox, 'forget', side_effect=sqlite3.OperationalError('offline')):
-            f.add('大肥鱼，忘掉我', uid=UID)
-            f.live._process(f.db, *f.live._next(f.db))
-        self.assertEqual(f.live._errors, {'10': 'worker_error'})
-        self.assertFalse(f.calls or f.sent)
-        self.assertIn(UID, cards.cutoffs(f.db))
-
-    def test_private_burst_is_separate_from_the_forget_turn(self):
-        f = self.private()
-        f.script = [dict(say=[]), dict(say=['好呀']), dict(say=[])]
-        f.events = [(1, lambda: f.submit(2, '忘掉我')), (2, lambda: f.submit(3, '接下来'))]
-        f.feed(1, '之前的标记')
-        self.assertEqual(len(f.calls), 3)
-        self.assertNotIn('之前的标记', f.prompt(1))
-        self.assertIn('印象已经清掉了', f.prompt(1))
-        self.assertNotIn('印象已经清掉了', f.prompt(2))
-        self.assertNotIn('之前的标记', f.prompt(2))
-        self.assertIn('接下来', f.prompt(2))
 
     def private(self):
         f = self.fixture(test_mate_private.PrivateTurns)
@@ -1406,17 +1279,6 @@ class Forget(unittest.TestCase):
             cards.edit(f.db, A, test_mate_private.A, dict(into=['甲标记']))
         return f
 
-    def test_private_reply_with_own_forget_text(self):
-        f = self.private()
-        f.script = [dict(say=['在呢']), dict(say=['好呀'])]
-        f.feed(1, '在吗')
-        f.feed(2, [dict(type='reply', data=dict(id='8001')), dict(type='text', data=dict(text='忘掉我'))])
-        uid = test_mate_private.A
-        self.assertIn(uid, cards.cutoffs(f.db))
-        self.assertFalse(cards._person(f.db, A, uid)['into'])
-        self.assertIn('印象已经清掉了', f.prompt())
-        self.assertNotIn('在呢', f.prompt())
-
     def test_private_workshop_goals_before_and_after_forget(self):
         f = self.private()
         def job(goal, ts):
@@ -1424,61 +1286,64 @@ class Forget(unittest.TestCase):
                         state='running', goal=goal, created_at=ts)
         jobs = [job('旧纸船', f.now-60), job('旧风筝', f.now)]
         f.studio.dev = SimpleNamespace(snapshot=lambda: dict(jobs=jobs))
-        f.script = [dict(say=['好呀']), dict(say=[])]
-        f.feed(1, '忘掉我')
+        f.script = [dict(say=[])]
+        person.forget_all(f.studio, f.db, test_mate_private.A, f.now)
+        f.now += 1
         jobs.append(job('新网页', f.now))
         f.feed(2, '继续聊')
         self.assertIn('新网页', f.prompt())
-        for i in (0, 1):
-            self.assertNotRegex(f.prompt(i), '旧纸船|旧风筝')
+        self.assertNotRegex(f.prompt(), '旧纸船|旧风筝')
 
-    def test_private_clears_only_sender_and_answers_without_old_or_blank_lines(self):
+    def test_private_clear_leaves_no_old_or_blank_lines(self):
         f = self.private()
         uid, box = test_mate_private.A, f.inbox
-        f.script = [dict(say=['旧答复']), dict(say=['明白啦']), dict(say=[])]
+        f.script = [dict(say=['旧答复']), dict(say=[])]
         f.feed(1, '以后叫我旧名字')
         self.assertIn('甲标记', f.prompt())
         stamp = f.now
-        f.feed(2, '清除我的所有资料，谢谢')
-        self.assertEqual(cards.cutoffs(f.db), {uid: stamp})
-        self.assertEqual(box._epoch[uid], 0)
+        person.forget_all(f.studio, f.db, uid, stamp)
         f.studio.live.revoke.assert_not_called()
-        self.assertEqual(f.out, [(uid, '旧答复'), (uid, '明白啦')])
-        self.assertIn('印象已经清掉了', f.prompt())
-        self.assertIn('清除我的所有资料', f.prompt())
-        self.assertEqual(f.rows(), [('1', 'sent', '', '8001'), ('2', 'sent', '', '8002')])
-        self.assertEqual(box.db.execute('SELECT count(*) FROM inbox_receipts').fetchone(), (2,))
+        self.assertEqual(f.rows(), [('1', 'sent', '', '8001')])
+        self.assertEqual(box.db.execute('SELECT count(*) FROM inbox_receipts').fetchone(), (1,))
         self.assertFalse(box.db.execute('SELECT * FROM inbox_tools').fetchall())
         self.assertFalse(f.view()['items'])
-        self.assertEqual(f.view()['contact']['sent'], 2)
-        f.feed(3, '接着聊')
-        self.assertNotIn('印象已经清掉了', f.prompt())
-        self.assertNotIn('清除我的所有资料', f.prompt())
-        for prompt in (f.prompt(1), f.prompt(2)):
-            self.assertNotRegex(prompt, '旧名字|旧答复|甲标记|明白啦')
-            self.assertNotRegex(prompt, r'(?m)^#\d+ .*：\s*$')
+        self.assertEqual(f.view()['contact']['sent'], 1)
+        f.now += 1
+        f.feed(2, '接着聊')
+        self.assertNotRegex(f.prompt(), '旧名字|旧答复|甲标记')
+        self.assertNotRegex(f.prompt(), r'(?m)^#\d+ .*：\s*$')
 
-    def test_private_embedded_text_and_failure_then_retry(self):
-        f = self.private()
-        uid, box = test_mate_private.A, f.inbox
-        f.script = [dict(say=[])] * 12
-        for n, body in enumerate(self.embedded(), 1):
-            f.feed(n, [dict(type='text', data=dict(text='大肥鱼，')), *body])
-        f.feed(7, '忘掉我的称呼')
+    PHRASES = ('忘掉我', '忘掉我吧', '把我忘掉', '删掉关于我的记录', '清除我的所有资料，谢谢', '清除对我的全部印象')
+
+    def test_nothing_said_in_a_group_clears_anyone(self):
+        f = self.group()
+        at = dict(type='at', data=dict(qq=f.app.bot))
+        with patch.object(person, 'forget_all') as clear, patch.object(person, 'forget') as erase:
+            for uid in (UID, f.app.july):
+                for phrase in self.PHRASES:
+                    for body in ('大肥鱼，'+phrase, [at, dict(type='text', data=dict(text=' '+phrase))],
+                                 [dict(type='reply', data=dict(id='100')), at, dict(type='text', data=dict(text=phrase))]):
+                        f.script.append(dict(say=[]))
+                        f.add(body, uid=uid)
+                        f.drain()
+        clear.assert_not_called()
+        erase.assert_not_called()
+        self.assertTrue(f.calls)
         self.assertFalse(cards.cutoffs(f.db))
-        stamp = f.now
-        calls = len(f.calls)
-        with patch.object(box, 'forget', side_effect=sqlite3.OperationalError('offline')):
-            f.feed(8, '把我忘掉')
-        self.assertEqual(f.rows()[-1][1], 'failed')
-        self.assertEqual(len(f.calls), calls)
-        self.assertEqual(cards.cutoffs(f.db), {uid: stamp})
-        self.assertFalse(box.db.execute('SELECT * FROM inbox_forgotten').fetchall())
-        self.assertTrue(box.db.execute("SELECT 1 FROM inbox WHERE text<>''").fetchone())
-        f.feed(9, '忘掉我')
-        self.assertIn('印象已经清掉了', f.prompt())
-        self.assertFalse(box.db.execute("SELECT 1 FROM inbox WHERE text<>''").fetchone())
-        self.assertEqual(box.db.execute('SELECT * FROM inbox_forgotten').fetchall(), list(cards.cutoffs(f.db).items()))
+        self.assertEqual(cards._person(f.db, '10', UID)['into'], ['甲标记'])
+
+    def test_nothing_said_in_private_clears_anyone(self):
+        f = self.private()
+        f.script = [dict(say=[]) for _ in self.PHRASES]
+        with patch.object(person, 'forget_all') as clear, patch.object(person, 'forget') as erase:
+            for n, phrase in enumerate(self.PHRASES, 1):
+                f.feed(n, phrase)
+        clear.assert_not_called()
+        erase.assert_not_called()
+        self.assertEqual(len(f.calls), len(self.PHRASES))
+        self.assertFalse(cards.cutoffs(f.db))
+        self.assertFalse(f.inbox.db.execute('SELECT * FROM inbox_forgotten').fetchall())
+        self.assertIn('甲标记', f.prompt())
 
     def test_page_retries_after_private_failure(self):
         f = self.fixture(Routes)

@@ -36,14 +36,6 @@ _ERRORS = dict(note='刚才那句说了不该说的，换一句。', shape='请�
                unsupported='别编没试过的理由。', empty='直接告诉对方结果，没查到也说一声。')
 
 
-def _own_text(message, bot):
-    parts = qq._cq(message) if type(message) is str else message
-    def reply(p):
-        return (type(p) is dict and p.get('type') == 'reply' and type(p.get('data')) is dict
-                and qq._id(p['data'].get('id')))
-    return recall.plain([p for p in parts if not reply(p)], bot)
-
-
 def _stop(text, name, bot, mentions, reply, own, missing, active):
     if (any(uid != bot for uid in mentions) or reply and not own
             or set(missing).intersection(('at','reply','malformed','overflow'))):
@@ -66,8 +58,7 @@ def classify(engine, m, peer, quote, notice, at, now, *, active=False, talking=F
     if stopped and not passive:
         db.execute('INSERT OR REPLACE INTO pause VALUES(?,?,?)', (room,peer,now+1800))
     elif direct and notice != 'poke' and paused and not passive:
-        if not person.forget_request(text, cfg.name):
-            db.execute('DELETE FROM pause WHERE room=? AND peer=?', (room,peer))
+        db.execute('DELETE FROM pause WHERE room=? AND peer=?', (room,peer))
         paused = False
     addressed = (not paused and (direct or notice == 'poke' or marked and not other))
     normal = turns.norm(text)
@@ -165,7 +156,6 @@ class _Turn:
     cfg: Config | None = None
     join: int = 12
     trigger_text: str = ''
-    forgotten: bool = False
     gesture: str = ''  # the reaction or poke that went through, for the log
     ask: object = None
     found: object = None
@@ -398,18 +388,13 @@ class MateLive:
         ev, message = result['heard'], result['message']
         peer = ev.peer
         self.peers[room,uid] = peer
+        self.metadata[room,mid] = (raw,result['manage'],message['direct_text'],message['missing'],
+                                   tuple(message.get('sources',())))
+        while len(self.metadata) > 512:
+            self.metadata.popitem(last=False)
         if message['images']:
             self.pictures[room,mid] = now,tuple(message['images'])
         self._trim(now)
-        forget = (ev.addressed and not raw.get('_bot') and not ev.notice
-                  and person.forget_request(message['direct_text'], engine.cfg.name)
-                  and _own_text(raw['message'], engine.cfg.bot) == message['direct_text'])
-        if forget:
-            person.forget_all(self.app, self.db, uid, ev.at, group=room)
-        self.metadata[room,mid] = (raw,result['manage'],message['direct_text'],message['missing'],
-                                   tuple(message.get('sources',())),forget)
-        while len(self.metadata) > 512:
-            self.metadata.popitem(last=False)
         if blocked or self.live._blocked(job):
             return
         if engine.review:
@@ -433,12 +418,6 @@ class MateLive:
                     self.attention.stop(room,peer,0)
             if not ev.ignorable and ev.crisis and (ev.addressed or talking):
                 self.crisis[room,peer] = now+900  # said to her, not just said out loud
-            # A follow-up can replace this person's pending trigger before
-            # the first look. Carry the confirmation only into that same turn.
-            pending = state.pending.get(('addressed', peer))
-            prior = self.metadata.get((room,pending.mid)) if pending else None
-            if prior and prior[5]:
-                self.metadata[room,mid] = (*self.metadata[room,mid][:5], True)
             self.attention.heard(ev)
             t = self.outbox
             if (t and t.room == room and t.row and t.speaker == peer and not self._marked(room,peer)
@@ -456,8 +435,6 @@ class MateLive:
     def _start(self,t):
         now = live._now()
         t.started = time.time()
-        meta = self.metadata.get((t.room,t.mid))
-        t.forgotten = bool(meta and meta[5])
         t.job = live._Turn(dict(group_id=t.room,message_id=t.mid), False, now, time.monotonic(),
                            self.live._epoch[t.room], *self.connection)
 
@@ -476,8 +453,7 @@ class MateLive:
             if t.cancel or self.live._stopped or self.live.mate is not self:
                 return False
             return not self.reader.execute('''SELECT 1 FROM pause WHERE room=?
-                AND peer IN (?,?,?) AND until_ts>? AND peer<>?''',
-                (t.room,t.peer,t.speaker,alone,live._now(),t.peer if t.forgotten else '')).fetchone()
+                AND peer IN (?,?,?) AND until_ts>?''',(t.room,t.peer,t.speaker,alone,live._now())).fetchone()
 
     def run(self,t):
         first = not t.job
@@ -706,8 +682,6 @@ class MateLive:
             why = f'{who}提到你了（#{n}），不一定是在跟你说话。'
         else:
             why = f'{who}在叫你（#{n}）。'
-        if getattr(t,'forgotten',False):
-            why += person.FORGOT
         member = self.attention._rooms[t.room].people.get(t.peer)
         if member and len(member.turns)>=4 and now-member.turns[-4]<=240 and not self._marked(t.room,t.peer):
             why += '你俩已经来回好几轮了，可以让他收尾。'
@@ -859,7 +833,7 @@ class MateLive:
             t.batch.held |= not t.passed_gate
             t.trace.append(f"{'觉得值得说' if kept.say else '忍住没说'} · 自评{reply.worth}分")
             reply = kept
-        if target and target.who!='self' and not (t.forgotten and target.who == t.peer) and self.db.execute(
+        if target and target.who!='self' and self.db.execute(
                 'SELECT 1 FROM pause WHERE room=? AND peer=? AND until_ts>?',
                 (room,target.who,live._now())).fetchone():
             return self._finish(t,'paused')
@@ -876,7 +850,7 @@ class MateLive:
                 packet = dict(signal=reply.signal,evidence=evidence,moderation=raw.get('moderation'),
                               category=raw.get('category'))
         with self.db:
-            if not t.look.optional and not t.relook and not t.found and not t.forgotten:
+            if not t.look.optional and not t.relook and not t.found:
                 rhythm.interact(self.db,room,self._uid(room,t.peer),now,reply.signal or 'neutral')
             if packet:
                 e._moderate(admitted,t.peer,self._line(room,t.mid)['kind'],

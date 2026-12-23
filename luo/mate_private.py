@@ -11,7 +11,7 @@ import threading
 from types import SimpleNamespace
 
 from . import owner as owner_info
-from . import bili_card, cards, extensions, limits, localtime, mate, model, names, onebot, pacing, person, rhythm, scene, timeline, turns, voice
+from . import bili_card, cards, extensions, limits, localtime, mate, model, names, onebot, pacing, rhythm, scene, timeline, turns, voice
 from . import private_inbox as base
 from .quote import request_quote
 
@@ -379,8 +379,6 @@ class Turn:
     def _take_new(self, started):
         _drain(self.box, self.waiting)
         more = [j for j in self.waiting if j.uid == self.uid and j.epoch == self.last.epoch and not j.stop]
-        if self.last.forget or any(j.forget for j in more):
-            return False  # An erasure always has its own turn, even during a lookup.
         if not more or more[0].queued < started:
             return False
         self.jobs.extend(more)
@@ -448,7 +446,7 @@ class Turn:
             shared = self.box._shared(self.uid, now)
             self.shared_notes = shared['notes']
             prompt = mate.user(view, private=True, clock=localtime.now_line(now, self.zone),
-                why=person.FORGOT if self.last.forget else '对方戳了戳你。' if self.last.notice else '对方刚发来最后几条。',
+                why='对方戳了戳你。' if self.last.notice else '对方刚发来最后几条。',
                 people=[_person(self.box, self.uid, self.name, self.relationship, now, shared)],
                 diary=diary, facts=facts, extra=extra)
             images = [self.pictures[mid][idx-1] for _, mid, idx in view.images]
@@ -722,15 +720,10 @@ def process(box, first):
         enabled = box.studio.controls.get('mate')
         now = base.time.monotonic()
         groups = {}
-        closed = set(active)
         for j in waiting:
-            if j.uid in closed:
+            if j.uid in active:
                 continue
             group = groups.setdefault(j.uid, [])
-            if j.forget:
-                closed.add(j.uid)
-                if group:
-                    continue
             if not group or (enabled and not j.stop and not group[0].stop
                              and j.epoch == group[0].epoch and j.queued <= _due(group[0], group[-1])):
                 group.append(j)
