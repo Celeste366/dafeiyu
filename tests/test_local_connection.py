@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 from luo import engine, live, model, onebot
 
+FIXTURE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4f0AAAASRAdBxCfwnAAAAAElFTkSuQmCC'
+
 
 def websocket_read(stream):
     op, size = stream.read(2)

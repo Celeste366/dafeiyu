@@ -18,7 +18,7 @@ from unittest.mock import patch
 from windows.sandbox import AppContainer
 from windows.socket_broker import open_workbench, serve_sockets
 from windows.supervisor import grant_read
-from test_local_connection import websocket_read, websocket_send, websocket_upgrade
+from test_local_connection import FIXTURE_PNG, websocket_read, websocket_send, websocket_upgrade
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -209,6 +209,7 @@ class NativeIsolation(unittest.TestCase):
             'from http.server import BaseHTTPRequestHandler\n'
             'from queue import Queue\n'
             'import runpy, sqlite3, sys, threading, time\n'
+            'from types import SimpleNamespace\n'
             'sys.path.insert(0, ".")\n'
             'from pathlib import Path\n'
             'from platforms import native\n'
@@ -221,6 +222,8 @@ class NativeIsolation(unittest.TestCase):
             'qq = onebot.OneBot(sys.argv[2], "fixture-qq", "900", {"10"}, events.put, halt, lambda _: None, '
             'connect=client.connector("qq"))\n'
             'qq._refresh_qq_faces = lambda: None\n'
+            'uploads = Queue()\n'
+            'qq.timeline = SimpleNamespace(capture=lambda event: None, notice=uploads.put)\n'
             'thread = threading.Thread(target=qq.run, daemon=True)\n'
             'thread.start()\n'
             'try:\n'
@@ -229,6 +232,15 @@ class NativeIsolation(unittest.TestCase):
             '        planner = model.Model(db, env=env, connect=client.connector("model"))\n'
             '        answer = planner.generate("fixture", {"text": event["message"]}, [], int(time.time()))\n'
             '    assert qq.send(event["group_id"], answer["text"], lambda: True) == ("sent", "56")\n'
+            f'    image = [{{"type": "image", "data": {{"file": "base64://{FIXTURE_PNG}"}}}}]\n'
+            '    assert qq.send(event["group_id"], image, lambda: True) == ("sent", "57")\n'
+            '    upload = uploads.get(timeout=5)\n'
+            '    assert upload["notice_type"] == "group_upload" and upload["group_id"] == 10\n'
+            '    args = dict(group_id=10, file_id=upload["file"]["id"])\n'
+            '    receipt = qq._admin_call("get_group_file_url", "10", args, lambda: True, extension=True)\n'
+            '    assert receipt == {"url": "https://example.invalid/fixture.txt"}\n'
+            '    args = dict(group_id=10, file="base64://Zml4dHVyZQo=", name="fixture.txt")\n'
+            '    assert qq._admin_call("upload_group_file", "10", args, lambda: True, extension=True) == {"file_id": "fixture-sent"}\n'
             'finally:\n'
             '    halt.set()\n'
             '    thread.join(2)\n'
@@ -288,6 +300,26 @@ class NativeIsolation(unittest.TestCase):
                         self.assertEqual(sent['action'], 'send_group_msg')
                         self.assertEqual(sent['params']['message'], [{'type': 'text', 'data': {'text': 'Windows fixture'}}])
                         websocket_send(peer, dict(status='ok', retcode=0, echo=sent['echo'], data={'message_id': 56}))
+                        image = websocket_read(stream)
+                        self.assertEqual(image['action'], 'send_group_msg')
+                        self.assertEqual(image['params']['group_id'], 10)
+                        self.assertEqual(image['params']['message'],
+                                         [{'type': 'image', 'data': {'file': f'base64://{FIXTURE_PNG}'}}])
+                        websocket_send(peer, dict(status='ok', retcode=0, echo=image['echo'], data={'message_id': 57}))
+                        websocket_send(peer, dict(post_type='notice', notice_type='group_upload',
+                                                  self_id=900, group_id=10, user_id=101, time=int(time.time()),
+                                                  file={'id': 'fixture-received', 'name': 'fixture.txt', 'size': 8}))
+                        download = websocket_read(stream)
+                        self.assertEqual(download['action'], 'get_group_file_url')
+                        self.assertEqual(download['params'], {'group_id': 10, 'file_id': 'fixture-received'})
+                        websocket_send(peer, dict(status='ok', retcode=0, echo=download['echo'],
+                                                  data={'url': 'https://example.invalid/fixture.txt'}))
+                        upload = websocket_read(stream)
+                        self.assertEqual(upload['action'], 'upload_group_file')
+                        self.assertEqual(upload['params'], {'group_id': 10, 'file': 'base64://Zml4dHVyZQo=',
+                                                            'name': 'fixture.txt'})
+                        websocket_send(peer, dict(status='ok', retcode=0, echo=upload['echo'],
+                                                  data={'file_id': 'fixture-sent'}))
                     console = HTTPConnection(*workbench_address, timeout=6)
                     try:
                         console.request('GET', '/')

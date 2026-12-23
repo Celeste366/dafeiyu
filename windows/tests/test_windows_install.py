@@ -18,7 +18,7 @@ import unittest
 import zipfile
 
 from windows import distribution, lifecycle, package
-from test_local_connection import websocket_read, websocket_send, websocket_upgrade
+from test_local_connection import FIXTURE_PNG, websocket_read, websocket_send, websocket_upgrade
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -227,6 +227,8 @@ class NativeInstallation(unittest.TestCase):
         self.assertEqual(file.read_bytes(), b'foreign')
 
     def test_installed_workbench_replies_and_completes_the_lifecycle(self):
+        saw_image = []
+
         class ModelEndpoint(BaseHTTPRequestHandler):
             def do_POST(endpoint):
                 body = json.loads(endpoint.rfile.read(int(endpoint.headers['Content-Length'])))
@@ -235,6 +237,10 @@ class NativeInstallation(unittest.TestCase):
                         or body['model'] != 'fixture-native'):
                     endpoint.send_error(400)
                     return
+                for message in body['messages']:
+                    for part in message['content'] if isinstance(message['content'], list) else ():
+                        if part.get('type') == 'image_url':
+                            saw_image.append(part['image_url']['url'])
                 answer = json.dumps({'say': ['它刚好落在了窗边']})
                 result = json.dumps({'choices': [{'message': {'content': answer}}]}).encode('utf-8')
                 endpoint.send_response(200)
@@ -282,15 +288,22 @@ class NativeInstallation(unittest.TestCase):
                             websocket_send(peer, dict(
                                 post_type='message', message_type='group', self_id=900, group_id=10,
                                 user_id=101, message_id=55, time=int(time.time()),
-                                message='大肥鱼，你看见纸飞机飞到哪里了吗？',
+                                message=[{'type': 'text', 'data': {'text': '大肥鱼，你看见纸飞机飞到哪里了吗？'}},
+                                         {'type': 'image', 'data': {'file': 'fixture-plane.image'}}],
                             ))
                             while True:
                                 sent = websocket_read(stream)
                                 if sent['action'] == 'send_group_msg':
                                     break
-                                websocket_send(peer, dict(status='ok', retcode=0, echo=sent['echo'], data={}))
+                                if sent['action'] == 'get_image':
+                                    self.assertEqual(sent['params'], {'file': 'fixture-plane.image'})
+                                    data = {'base64': FIXTURE_PNG}
+                                else:
+                                    data = {}
+                                websocket_send(peer, dict(status='ok', retcode=0, echo=sent['echo'], data=data))
                             self.assertEqual(sent['params']['group_id'], 10)
                             self.assertIn('它刚好落在了窗边', [part['data'].get('text') for part in sent['params']['message']])
+                            self.assertIn(f'data:image/png;base64,{FIXTURE_PNG}', saw_image)
                             websocket_send(peer, dict(status='ok', retcode=0, echo=sent['echo'],
                                                       data={'message_id': 56}))
                             database = self.root / 'data-live' / 'chat-900.sqlite'
