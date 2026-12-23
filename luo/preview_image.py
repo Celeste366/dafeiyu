@@ -3,6 +3,7 @@ import functools
 import json
 import logging
 import tempfile
+import time
 from pathlib import Path
 import subprocess
 import base64
@@ -31,7 +32,7 @@ def readable(blob,seconds=20):
     Phones and chat apps leave bytes after the end of a file, cut the end off, or send HEIC and AVIF."""
     try:
         qq._image_uri({'file_id':'verified'},'',lambda *_:blob)
-        return blob
+        return received(blob)
     except (ValueError,IndexError):pass
     result=grid(blob,seconds) or preview(blob)
     if not result:
@@ -46,6 +47,16 @@ def unpack(value):
     try:return readable(base64.b64decode(encoded,validate=True))
     except ValueError:return b''
 
+# sips can convert AVIF inside Seatbelt but may abort when asked for its dimensions.
+_SIZE = r"""
+ObjC.import('Foundation'); ObjC.import('ImageIO');
+function run([from]) {
+  const src = $.CGImageSourceCreateWithURL($.NSURL.fileURLWithPath(from), $());
+  const p = ObjC.deepUnwrap(ObjC.castRefToObject($.CGImageSourceCopyPropertiesAtIndex(src, 0, $())));
+  return JSON.stringify([p.PixelWidth,p.PixelHeight]);
+}
+"""
+
 def preview(blob):
     if not isinstance(blob,bytes) or not 24<=len(blob)<=MAX_FILE or not kind(blob):
         return b''
@@ -57,8 +68,15 @@ def preview(blob):
             def run(*args):
                 return subprocess.run(['/usr/bin/sips',*args],check=True,timeout=10,capture_output=True,
                                       env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder}).stdout
-            dimensions=run('-g','pixelWidth','-g','pixelHeight',str(src))
-            w,h=[int(n) for n in re.findall(rb'pixel(?:Width|Height):\s+([0-9]+)',dimensions)]
+            if kind(blob) in ('avif','avifs'):
+                dimensions=subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',_SIZE,str(src)],
+                                          check=True,timeout=10,capture_output=True,
+                                          env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder}).stdout
+                w,h=json.loads(dimensions)
+                if type(w) is not int or type(h) is not int:return b''
+            else:
+                dimensions=run('-g','pixelWidth','-g','pixelHeight',str(src))
+                w,h=[int(n) for n in re.findall(rb'pixel(?:Width|Height):\s+([0-9]+)',dimensions)]
             if w*h>_PIXELS or max(w,h)>30000 or min(w,h)<=0:return b''
             run('-s','format','jpeg','-s','formatOptions','78','-Z','1280',str(src),'--out',str(out))
             result=out.read_bytes()
@@ -136,27 +154,279 @@ def grid(data,seconds=_SECONDS):
             cells=json.loads(done.stdout).get('cells')
             if not cells:return b''
             note=_MARK+str(int(cells)).encode()
-            jpeg=out.read_bytes()
-            result=jpeg[:2]+b'\xff\xfe'+(len(note)+2).to_bytes(2,'big')+note+jpeg[2:]
-            qq._image_uri({'file_id':'preview'},'',lambda *_:result)
-            return result
+            return _marked(out.read_bytes(),note)
     except (OSError,ValueError,AttributeError,subprocess.SubprocessError) as e:
         logging.getLogger(__name__).warning('动图没拼成，只能看第一帧：%s',type(e).__name__)
         return b''
 
+_FILM = r"""
+ObjC.import('Foundation'); ObjC.import('AVFoundation'); ObjC.import('CoreMedia');
+ObjC.import('ImageIO'); ObjC.import('CoreGraphics');
+
+function ceiling(seconds) {
+  return seconds <= 5 ? 6 : seconds <= 15 ? 9 : seconds <= 60 ? 18 : seconds <= 180 ? 27 : 36;
+}
+
+// A tiny RGB thumbnail. NSData copies the pixels before the next draw reuses the buffer.
+function signature(ctx, image) {
+  $.CGContextDrawImage(ctx, $.CGRectMake(0,0,8,8), image);
+  const data = $.NSData.dataWithBytesLength($.CGBitmapContextGetData(ctx), 256);
+  const encoded = ObjC.unwrap(data.base64EncodedStringWithOptions(0));
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let bits = 0, n = 0, pixels = [];
+  for (const c of encoded) {
+    if (c === '=') break;
+    bits = bits << 6 | alphabet.indexOf(c);
+    if ((n += 6) >= 8) pixels.push((bits >> (n -= 8)) & 255);
+  }
+  return pixels;
+}
+
+function difference(a,b) {
+  let total = 0, peak = 0;
+  for (let i=0; i<a.length; i+=4) {
+    let light = 0;
+    for (let c=0; c<3; c++) {
+      const delta = a[i+c]-b[i+c];
+      total += Math.abs(delta);
+      light += delta;
+    }
+    peak = Math.max(peak,Math.abs(light)/3);
+  }
+  // Local changes (a caption or a moving object) can disappear in the overall mean.
+  // Judge them by brightness, because low-light grain flickers in single channels.
+  return Math.max(total / 192, peak * .625);
+}
+
+// Visit both ends first, then bisect every remaining interval in breadth-first order.
+function scanOrder(n) {
+  const order = [0,n-1], ranges = [[0,n-1]];
+  for (const [lo,hi] of ranges) {
+    if (hi-lo < 2) continue;
+    const mid = Math.floor((lo+hi)/2);
+    order.push(mid);
+    ranges.push([lo,mid],[mid,hi]);
+  }
+  return order;
+}
+
+// Keep the ends. Prefer big changes, but raise the priority of uncovered time as gaps grow.
+function choose(frames, limit) {
+  if (frames.length <= limit) return frames;
+  const picked = [frames[0],frames[frames.length-1]];
+  while (picked.length < limit) {
+    let best = 0, next;
+    for (const f of frames) {
+      const gap = Math.min(...picked.map(p => Math.abs(p.time-f.time)));
+      if (!gap) continue;
+      const neighbours = picked.filter(p => Math.abs(p.time-f.time) === gap);
+      const duplicate = neighbours.some(p => difference(f.pixels,p.pixels) < 5);
+      const score = gap * (1 + Math.min(4, f.change / 18)) * (duplicate ? .25 : 1);
+      if (score > best) { best = score; next = f; }
+    }
+    if (!next) break;
+    picked.push(next);
+  }
+  return picked.sort((a,b) => a.time-b.time);
+}
+
+const gap = 6;
+function layout(n,w,h) {
+  let best;
+  for (let cols=1; cols<=n; cols++) {
+    const rows = Math.ceil(n/cols);
+    const scale = Math.min((1280-gap*(cols-1))/cols/w, (1280-gap*(rows-1))/rows/h);
+    const score = scale * (1 - .02*(rows*cols-n));
+    if (!best || score > best.score) best = {cols,rows,score,scale};
+  }
+  const {cols,rows,scale} = best;
+  const cw = Math.max(1,Math.floor(w*Math.min(1,scale))), ch = Math.max(1,Math.floor(h*Math.min(1,scale)));
+  return {cols,cw,ch,W:cols*(cw+gap)-gap,H:rows*(ch+gap)-gap};
+}
+
+// A small fixed bitmap font also works without access to the system font server.
+function stamp(ctx,x,y,cw,ch,time) {
+  const glyphs = ['75557','26227','71747','71717','55711','74717','74757','71111','75757','75717','02020'];
+  const t = Math.floor(time), label = Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
+  const unit = Math.min(5,Math.floor(Math.max(cw,ch)/86),Math.floor(cw/(4*label.length+3)),Math.floor(ch/9));
+  const u = Math.max(1,unit);
+  $.CGContextSetRGBFillColor(ctx,0,0,0,.78);
+  $.CGContextFillRect(ctx,$.CGRectMake(x,y,(4*label.length+3)*u,9*u));
+  $.CGContextSetRGBFillColor(ctx,1,1,1,1);
+  for (let i=0; i<label.length; i++) {
+    const glyph = glyphs[label[i] === ':' ? 10 : Number(label[i])];
+    for (let r=0; r<5; r++) for (let c=0; c<3; c++) {
+      if (glyph[r] & (4 >> c)) $.CGContextFillRect(ctx,$.CGRectMake(x+(2+i*4+c)*u,y+(6-r)*u,u,u));
+    }
+  }
+}
+
+function run([from,folder,alternates,scanSeconds]) {
+  const scanFrom = Date.now(), budget = Number(scanSeconds)*1000, scanUntil = scanFrom+budget;
+  $.NSBundle.bundleWithPath('/System/Library/Frameworks/AVFoundation.framework').load;
+  const asset = $.NSClassFromString('AVURLAsset').assetWithURL($.NSURL.fileURLWithPath(from));
+  const seconds = Number($.CMTimeGetSeconds(asset.duration));
+  if (!(seconds > 0 && Number.isFinite(seconds))) return;
+  const g = $.NSClassFromString('AVAssetImageGenerator').assetImageGeneratorWithAsset(asset);
+  g.appliesPreferredTrackTransform = true;
+  const rgb = $.CGColorSpaceCreateDeviceRGB();
+  const bitmap = (w,h) => $.CGBitmapContextCreate($(),w,h,8,w*4,rgb,$.kCGImageAlphaNoneSkipLast);
+  const cm = t => $.CMTimeMakeWithSeconds(t,60000);
+  let limit = ceiling(seconds);
+  const scans = Math.min(144, Math.max(limit*3,Math.ceil(seconds*3)));
+  const tiny = bitmap(8,8), samples = [];
+  g.maximumSize = $.CGSizeMake(32,32);
+  g.requestedTimeToleranceBefore = g.requestedTimeToleranceAfter = cm(.35*seconds/scans);
+  for (const i of scanOrder(scans)) {
+    if (Date.now() >= scanUntil) break;
+    const time = i === 0 ? 0 : seconds*(i+.5)/scans;
+    const actual = Ref(), image = g.copyCGImageAtTimeActualTimeError(cm(time),actual,$());
+    if (!(Number($.CGImageGetWidth(image)) > 0)) continue;
+    const at = Number($.CMTimeGetSeconds(actual[0]));
+    if (!(at >= 0 && at < seconds)) continue;
+    samples.push({time:at,pixels:signature(tiny,image)});
+  }
+  // Drawing seeks exactly and costs at least as much per frame as the scan did.
+  const now = Date.now(), cost = (now-scanFrom)/Math.max(1,samples.length);
+  limit = Math.min(limit,Math.max(3,Math.floor((scanUntil+budget-now)*.6/cost)));
+  const frames = [];
+  let previous;
+  for (const {time:at,pixels} of samples.sort((a,b) => a.time-b.time)) {
+    const change = previous ? difference(pixels,previous) : 0;
+    previous = pixels;
+    const last = frames[frames.length-1];
+    if (!last || (at > last.time && difference(pixels,last.pixels) >= 5))
+      frames.push({time:at,pixels,change});
+  }
+  if (!frames.length) return;
+  if (frames.length > 1) frames[frames.length-1].time = samples[samples.length-1].time;
+  const picked = choose(frames,limit), count = Math.ceil(picked.length/12);
+  const plans = [];
+  for (let size=count; size>0; size--) {
+    const list = choose(picked,size*12);
+    for (let page=0; page<size; page++) {
+      const cells = list.slice(Math.floor(page*list.length/size), Math.floor((page+1)*list.length/size));
+      plans.push({size,page,cells});
+    }
+    if (alternates !== 'yes') break;
+  }
+  g.maximumSize = $.CGSizeMake(1280,1280);
+  g.requestedTimeToleranceBefore = g.requestedTimeToleranceAfter = cm(0);
+  for (const f of picked) {
+    // Rounding a frame boundary to our timescale can land on the preceding frame.
+    const inside = f.time + Math.min(.0005,(seconds-f.time)/2);
+    const image = g.copyCGImageAtTimeActualTimeError(cm(inside),$(),$());
+    const w = Number($.CGImageGetWidth(image)), h = Number($.CGImageGetHeight(image));
+    if (!(w>0 && h>0)) return;
+    for (const p of plans) {
+      const i = p.cells.indexOf(f);
+      if (i < 0) continue;
+      if (i === 0) {
+        p.layout = layout(p.cells.length,w,h);
+        p.ctx = bitmap(p.layout.W,p.layout.H);
+        $.CGContextSetInterpolationQuality(p.ctx,$.kCGInterpolationHigh);
+      }
+      const {cols,cw,ch,W,H} = p.layout;
+      const x = i%cols*(cw+gap), y = H-ch-Math.floor(i/cols)*(ch+gap);
+      $.CGContextDrawImage(p.ctx,$.CGRectMake(x,y,cw,ch),image);
+      stamp(p.ctx,x,y,cw,ch,f.time);
+      if (i+1 === p.cells.length) {
+        const name = [p.size,p.page+1,p.cells.length,Math.max(1,Math.round(seconds))].join('-');
+        const url = $.NSURL.fileURLWithPath(folder+'/'+name+'.jpg');
+        const out = $.CGImageDestinationCreateWithURL(url,$('public.jpeg'),1,$());
+        $.CGImageDestinationAddImage(out,$.CGBitmapContextCreateImage(p.ctx),$({kCGImageDestinationLossyCompressionQuality:.8}));
+        if (!$.CGImageDestinationFinalize(out)) return;
+        p.ctx = null;
+      }
+    }
+  }
+}
+"""
+_FILM_MARK = b'aluo-film:'
+_FILM_NOTE = re.compile(rb'\xff\xd8\xff\xfe..'+_FILM_MARK+rb'([1-9]|1[0-2]):([1-9][0-9]{0,11}):([1-3]):([1-3])\xff', re.S)
+_FILM_SECONDS = 20
+
+
+def _marked(jpeg, note):
+    result = jpeg[:2] + b'\xff\xfe' + (len(note)+2).to_bytes(2,'big') + note + jpeg[2:]
+    qq._image_uri({'file_id':'preview'},'',lambda *_:result)
+    return result
+
+
+def film(data, seconds=_FILM_SECONDS, *, alternatives=None):
+    """Ordered sheets. Optionally draw shorter, full-span selections in the same decode pass."""
+    from .qq_clips import _mime
+    log = logging.getLogger(__name__)
+    until = time.monotonic() + min(seconds, _FILM_SECONDS)
+    mime = _mime('video', data) if isinstance(data,bytes) else ''
+    suffix = {'video/mp4':'.mp4', 'video/quicktime':'.mov', 'video/3gpp':'.3gp', 'video/3gpp2':'.3g2'}.get(mime)
+    if not suffix:
+        log.warning('视频画面未读取：格式或大小不支持')
+        return []
+    sheets = {}
+    reason = '无法解码'
+    try:
+        with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
+            src = Path(folder)/('clip'+suffix)
+            src.write_bytes(data)
+            try:
+                # run kills and reaps the child on timeout. Only complete JPEGs survive the check below.
+                remaining = max(0,until-time.monotonic())
+                subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',_FILM,str(src),folder,
+                                'yes' if alternatives is not None else 'no',str(remaining/2)],
+                               timeout=remaining, capture_output=True,
+                               env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder})
+            except subprocess.TimeoutExpired:
+                reason = '取帧超时'
+            for path in sorted(Path(folder).glob('*.jpg')):
+                size, page, count, length = map(int,path.stem.split('-'))
+                note = _FILM_MARK + f'{count}:{length}:{page}:{size}'.encode()
+                try:
+                    picture = _marked(path.read_bytes(),note)
+                except ValueError:
+                    continue
+                sheets.setdefault(size,[]).append(picture)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        reason = '系统取帧失败'
+    if not sheets or reason == '取帧超时':
+        log.warning('视频画面未读取：%s',reason)
+    if alternatives is not None:
+        # A partial sheet set still requires the original capacity. Never pass it off as a
+        # smaller selection spanning the whole clip.
+        alternatives.update((n,pics) for n,pics in sheets.items() if len(pics)==n or n==max(sheets))
+    return sheets.get(max(sheets, default=0), [])
+
+
 def moments(data):
-    """How many moments a picture made by grid() shows, else 0."""
-    m=re.match(rb'\xff\xd8\xff\xfe..'+_MARK+rb'([2-9])\xff',data[:40],re.S)
+    """How many moments a picture made by grid() or film() shows, else 0."""
+    m = _FILM_NOTE.match(data) or re.match(rb'\xff\xd8\xff\xfe..'+_MARK+rb'([2-9])\xff',data[:40],re.S)
     return int(m[1]) if m else 0
 
+
+def received(data):
+    """Only local grids may carry a trusted leading JPEG comment. Keep its length intact."""
+    return data[:6]+b'_'+data[7:] if moments(data) else data
+
+
 def explain(uris):
-    """What the model has to know about the animations among the pictures it is given."""
-    found=[]
+    """Explain animations and silent video sheets only to the model reading them."""
+    found, films = [], []
     for i,uri in enumerate(uris,1):
-        head,_,body=uri.partition(',')
-        if head=='data:image/jpeg;base64' and (n:=moments(base64.b64decode(body[:64]))):
+        head,_,body = uri.partition(',')
+        if head != 'data:image/jpeg;base64':
+            continue
+        data = base64.b64decode(body[:64])
+        if marker := _FILM_NOTE.match(data):
+            count,length,page,size = map(int,marker.groups())
+            part = f'（同一段视频的第{page}/{size}张）' if size > 1 else ''
+            films.append(f'第{i}张图来自一段{length}秒的视频{part}，按时间先后截了{count}帧，角上标了时间，从左到右、从上到下看。')
+        elif n := moments(data):
             found.append(f'第{i}张图是一段动图，按时间先后截了{n}格，从左到右、从上到下看。')
-    return ''.join(found)+'每张动图里的格子是它自己一段画面的前后，不是拼图或漫画；按动起来的样子理解，别提格子。' if found else ''
+    note = ''.join(found)+'每张动图里的格子是它自己一段画面的前后，不是拼图或漫画；按动起来的样子理解，别提格子。' if found else ''
+    if films:
+        note += ''.join(films)+'同一个视频标记下的几张图连起来看。只有画面，没有声音，不能说自己听到了什么，别提格子。'
+    return note
+
 
 @functools.lru_cache(maxsize=8)
 def _model_grid(uri):

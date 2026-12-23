@@ -13,17 +13,18 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
+from concurrent.futures import Future
 from dataclasses import dataclass
 
 from . import qq_media
 from .public_reader import _public_ip
 
 _MIB = 1024 * 1024
-_LIMIT = {'audio': 8 * _MIB, 'video': 24 * _MIB}
+_LIMIT = {'audio': 8 * _MIB, 'video': 48 * _MIB}
 _HOSTS = {'multimedia.nt.qq.com', 'multimedia.nt.qq.com.cn'}
 # The provider can deliver a 10 MiB clip at less than 1 MiB/s.
 # Allow time for the body while keeping DNS/connect/header stalls bounded.
-_DEADLINE = 45
+_DEADLINE = {'audio': 45, 'video': 90}
 _WORKERS = threading.BoundedSemaphore(2)
 
 
@@ -63,6 +64,15 @@ def _mime(kind, data):
         brand = data[8:12]
         if brand in (b'M4A ', b'M4B '):
             return 'audio/mp4' if kind == 'audio' else ''
+        if kind == 'video':
+            if brand == b'qt  ':
+                return 'video/quicktime'
+            if brand.startswith(b'3gp'):
+                return 'video/3gpp'
+            if brand.startswith(b'3g2'):
+                return 'video/3gpp2'
+            if brand in (b'hvc1', b'hev1', b'MSNV', b'mp4v'):
+                return 'video/mp4'
         if brand in (b'M4V ', b'avc1', b'dash', b'mp41', b'mp42', b'isom') or re.fullmatch(b'iso[2-9]', brand):
             if kind == 'audio':
                 if b'hdlr' not in data or b'soun' not in data or b'vide' in data:
@@ -136,7 +146,7 @@ def _fetch(url, limit, active):
     if not target or not active():
         return b''
     host, path = target
-    deadline = time.monotonic() + _DEADLINE
+    deadline = time.monotonic() + _DEADLINE['video' if limit > _LIMIT['audio'] else 'audio']
 
     def remaining():
         seconds = deadline - time.monotonic()
@@ -181,10 +191,11 @@ def _fetch(url, limit, active):
 @dataclass(repr=False)
 class _Resource:
     kind: str
-    source: bytes | str
+    data: bytes
     mime: str
+    url: str
     count: int = 0
-    pending: threading.Event | None = None
+    pending: Future | None = None
     retry: float = 0
 
 
@@ -198,13 +209,13 @@ def _token(value):
 
 class ClipStore:
     """Tokens belong to messages. Distinct messages may share a single resource."""
-    def __init__(self, *, ttl=1800, max_bytes=72*_MIB, max_items=256):
+    def __init__(self, *, ttl=1800, max_bytes=3*_LIMIT['video'], max_items=256):
         self._ttl = ttl
         self._max_bytes = max_bytes
         self._max_items = max_items
         self._lock = threading.Lock()
         self._entries = OrderedDict()
-        self._resources = {}
+        self._resources = OrderedDict()
         self._size = 0
         self._expiry = None
 
@@ -215,7 +226,7 @@ class ClipStore:
             clip = self._resources[key]
             clip.count -= 1
             if not clip.count:
-                self._size -= len(clip.source)
+                self._size -= len(clip.data)
                 del self._resources[key]
 
     def _trim(self):
@@ -223,8 +234,23 @@ class ClipStore:
         for token, (_, _, expires) in list(self._entries.items()):
             if now >= expires:
                 self._delete(token)
-        while self._entries and (len(self._entries) > self._max_items or self._size > self._max_bytes):
+        while self._entries and len(self._entries) > self._max_items:
             self._delete(next(iter(self._entries)))
+        # URLs are bounded by the item limit. Only cached bodies use the byte budget.
+        # Evict by download order, once per resource, keeping all live message links.
+        if self._size > self._max_bytes:
+            for clip in self._resources.values():
+                if clip.url and clip.data:
+                    self._size -= len(clip.data)
+                    clip.data, clip.mime, clip.retry = b'', '', 0
+                    if self._size <= self._max_bytes:
+                        break
+        if self._size > self._max_bytes:
+            for token, (_, key, _) in list(self._entries.items()):
+                if not self._resources[key].url:
+                    self._delete(token)
+                    if self._size <= self._max_bytes:
+                        break
         if self._entries and self._expiry is None:
             # Ensure even an idle workbench discards signed links and media.
             ref = weakref.ref(self)
@@ -249,7 +275,7 @@ class ClipStore:
         if type(kind) is not str or kind not in _LIMIT:
             return ''
         source = _source(kind, data)
-        if not source or len(source[0]) > self._max_bytes:
+        if not source or (source[1] and len(source[0]) > self._max_bytes):
             return ''
         value, mime = source
         key = kind, hashlib.sha256(value if mime else value.encode('ascii')).digest()
@@ -259,8 +285,9 @@ class ClipStore:
                 if message == owner and key == existing:
                     return '/clip/' + token
             if key not in self._resources:
-                self._resources[key] = _Resource(kind, value, mime)
-                self._size += len(value)
+                clip = _Resource(kind, value if mime else b'', mime, '' if mime else value)
+                self._resources[key] = clip
+                self._size += len(clip.data)
             self._resources[key].count += 1
             token = secrets.token_hex(32)
             self._entries[token] = message, key, time.monotonic()+self._ttl
@@ -297,14 +324,17 @@ class ClipStore:
                 entry = self._entries.get(token)
                 return bool(entry and min(deadline, entry[2]) > time.monotonic() and self._resources.get(key) is clip)
 
+        result = None
         try:
-            data = _fetch(clip.source, min(_LIMIT[clip.kind], self._max_bytes), active)
+            data = _fetch(clip.url, min(_LIMIT[clip.kind], self._max_bytes), active)
             mime = _mime(clip.kind, data)
             with self._lock:
                 self._trim()
                 if mime and time.monotonic() < deadline and token in self._entries and self._resources.get(key) is clip:
-                    self._size += len(data)-len(clip.source)
-                    clip.source, clip.mime = data, mime
+                    self._size += len(data)
+                    clip.data, clip.mime = data, mime
+                    result = data, mime
+                    self._resources.move_to_end(key)
                     self._entries.move_to_end(token)
                     self._trim()
         except Exception:
@@ -313,8 +343,8 @@ class ClipStore:
         finally:
             with self._lock:
                 clip.pending = None
-                clip.retry = time.monotonic()+3
-                pending.set()
+                clip.retry = 0 if result else time.monotonic()+3
+                pending.set_result(result)
             _WORKERS.release()
 
     def get(self, token):
@@ -329,23 +359,26 @@ class ClipStore:
             _, key, _ = self._entries[token]
             clip = self._resources[key]
             if clip.mime:
-                return clip.source, clip.mime
+                return clip.data, clip.mime
             if clip.pending is None:
                 if clip.retry > time.monotonic() or not _WORKERS.acquire(blocking=False):
                     return None
-                clip.pending = threading.Event()
+                clip.pending = Future()
                 try:
-                    args = (token, key, clip, clip.pending, time.monotonic()+_DEADLINE)
+                    args = (token, key, clip, clip.pending, time.monotonic()+_DEADLINE[clip.kind])
                     threading.Thread(target=self._load, args=args, daemon=True).start()
                 except RuntimeError:
                     _WORKERS.release()
                     clip.pending = None
                     return None
             pending = clip.pending
-        if not pending.wait(_DEADLINE):
+        try:
+            result = pending.result(timeout=_DEADLINE[clip.kind])
+        except TimeoutError:
             return None
         with self._lock:
             self._trim()
-            if token in self._entries and clip.mime and self._resources.get(key) is clip:
-                return clip.source, clip.mime
+            # The body may already have left the cache. Only live owners can use this fetch.
+            if token in self._entries and self._resources.get(key) is clip:
+                return result
             return None

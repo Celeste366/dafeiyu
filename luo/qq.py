@@ -78,7 +78,7 @@ class _ImageMiss(ValueError):
     """A fixed reason, or an empty string if the live resolver already counted it."""
 
 
-def _image_uri(data, room, resolve):
+def _image_uri(data, room, resolve, *, incoming=True):
     claimed = ""
     for key in ("file", "url", "base64", "data"):
         s = data.get(key)
@@ -95,6 +95,9 @@ def _image_uri(data, room, resolve):
             if not claimed.startswith("image/"):
                 raise ValueError("not an image")
         b = base64.b64decode(encoded, validate=True)
+        if incoming and b.startswith(b"\xff\xd8\xff\xfe"):
+            from . import preview_image
+            b = preview_image.received(b)
         break
     else:
         key = _id(data.get("file_id")) or _id(data.get("file"))

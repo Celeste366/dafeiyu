@@ -50,10 +50,42 @@ class Settings(unittest.TestCase):
         for key, value in old.items():
             self.assertEqual(current[key], value)
 
+    def test_extended_moderation_limits_round_trip_and_rollback(self):
+        limits = dict(muteMaxMinutes=8, perPersonDaily=20, perHour=60)
+        self.assertEqual(self.save(moderation=limits, followSeconds=128)['settings']['moderation'], limits)
+        self.assertEqual(self.restart().settings['moderation'], limits)
+        self.save(moderation=dict(perHour=42))
+        legacy = json.loads((self.home/'preferences.json').read_bytes())
+        self.assertEqual(legacy['moderation'], dict(muteMaxMinutes=8, perPersonDaily=2, perHour=5))
+        self.assertEqual(legacy['followSeconds'], 128)
+        self.assertLessEqual(legacy.keys(), studio.DEFAULTS.keys())
+        self.assertEqual(self.restart().settings['moderation'], dict(limits, perHour=42))
+        self.save(moderation=dict(perHour=5, perPersonDaily=2))
+        self.assertEqual(self.restart().settings['moderation'], legacy['moderation'])
+
+    def test_new_moderation_boundaries(self):
+        for key, high in [('muteMaxMinutes', 10), ('perPersonDaily', 20), ('perHour', 60)]:
+            for value in range(1, high + 1):
+                result = studio.validate_settings(self.app.settings, dict(moderation={key:value}))
+                self.assertEqual(result['moderation'][key], value)
+            for bad in (0, high+1, None, True, False, 1.0, '1'):
+                with self.assertRaises(studio.Problem):
+                    studio.validate_settings(self.app.settings, dict(moderation={key:bad}))
+
+    def test_extended_limits_fail_closed_on_mismatch_and_save_failure(self):
+        self.save(moderation=dict(perHour=45, perPersonDaily=17), followSeconds=90)
+        before = self.app.config.read_bytes()
+        with patch.object(studio.emoji_library, '_write', side_effect=OSError):
+            self.post('settings', dict(patch=dict(moderation=dict(perHour=54), followSeconds=110)), status=500)
+        self.assertEqual(self.app.config.read_bytes(), before)
+        self.assertEqual(self.restart().settings['moderation']['perHour'], 45)
+        self.app.config.write_bytes(before + b'\n')
+        self.assertEqual(self.restart().settings['moderation'], moderation.DEFAULTS)
+
     def test_numeric_bounds_and_types(self):
         for key, low, high in [('followSeconds',60,1800), ('privatePerPersonDaily',1,500),
                                ('replyLength',6,60), ('shareDaily',0,20),
-                               ('muteMaxMinutes',1,10), ('perPersonDaily',1,2), ('perHour',1,5)]:
+                               ('muteMaxMinutes',1,10), ('perPersonDaily',1,20), ('perHour',1,60)]:
             nested = key in ('muteMaxMinutes','perPersonDaily','perHour')
             for value in (low, high, low-1, high+1, True, False, str(low), float(low), None):
                 fields = {key:value}
@@ -297,7 +329,13 @@ class PromptAndLimits(unittest.TestCase):
         policy['limits'] = dict(seconds=45,per_user=1,global_hour=1)
         f.policy.write_text(json.dumps(policy))
         f.app.settings = studio.DEFAULTS
-        self.assertEqual(moderation.Moderator(f.app).status(mod.ROOM)['limits'], policy['limits'])
+        reloaded = moderation.Moderator(f.app)
+        self.assertEqual(reloaded._limits, policy['limits'])
+        self.assertEqual(reloaded.status(mod.ROOM)['limits'], dict(seconds=45,per_user=2,global_hour=5))
+        f.app.settings = studio.validate_settings(studio.DEFAULTS, dict(moderation=dict(perPersonDaily=1, perHour=1)))
+        self.assertEqual(reloaded.status(mod.ROOM)['limits'], policy['limits'])
+        f.app.settings = studio.validate_settings(studio.DEFAULTS, dict(moderation=dict(perPersonDaily=20, perHour=60)))
+        self.assertEqual(reloaded.status(mod.ROOM)['limits'], dict(seconds=45,per_user=20,global_hour=60))
 
 
 if __name__ == '__main__':

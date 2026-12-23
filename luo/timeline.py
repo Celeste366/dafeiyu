@@ -2,7 +2,7 @@
 from contextlib import closing
 import hashlib,json,re,sqlite3,threading,time
 from itertools import islice
-from . import commands,qq,emoji_library,memory
+from . import commands,qq,qq_faces,emoji_library,memory
 
 def safe(x,n=64):
     if not isinstance(x,str) or re.search(r'(?i)https?:|file:|base64|sk-|cookie|token|[\\/]|[\x00-\x1f]|\[cq:',x):return ''
@@ -16,13 +16,25 @@ def resource(v):
 LABEL={'file':'文件','record':'语音','audio':'语音','voice':'语音','video':'视频','forward':'合并转发','node':'转发节点','contact':'联系人名片','music':'音乐分享','location':'位置分享','dice':'骰子','rps':'猜拳','gift':'礼物','redbag':'红包','json':'分享卡片','share':'分享','xml':'应用卡片','markdown':'富文本','poke':'戳一戳','basketball':'篮球','market_face':'商城表情'}
 SYSTEM={'group_increase':'加入了群聊','group_decrease':'离开了群聊','group_card':'更新了群名片','group_admin':'的管理员状态发生变化','group_upload':'上传了群文件','group_msg_emoji_like':'回应了消息','group_reaction':'回应了消息','essence':'更新了精华消息','friend_add':'已成为好友','group_ban':'的禁言状态发生变化'}
 
+def reactions(event):
+    likes=event.get('likes')
+    ids=[str(x.get('emoji_id','')) for x in likes[:8] if type(x) is dict] if type(likes) is list else []
+    return [i for i in ids if re.fullmatch('[0-9]{1,6}',i)]
+def said(part):
+    if 'faces' not in part:return part.get('detail','')
+    faces=' '.join(filter(None,map(qq_faces.shown,part['faces'])))
+    if part.get('gone'):return f'取消了 {faces} 回应' if faces else '取消了回应'
+    return f'用 {faces} 回应了消息' if faces else part['detail']
+
 class Timeline:
     def __init__(self,app,clips=None):
         self.app=app
         if clips is None:
             from .qq_clips import ClipStore
             clips=ClipStore()
+        from .video import Previews
         self.clips=clips
+        self.films=Previews(self)
         self.lock=threading.RLock()
         self.path=app.home/('timeline-'+key(app.bot)[:16]+'.json')
         self.media={}
@@ -77,6 +89,7 @@ class Timeline:
 
     def forget(self,uid,cutoff):
         scope=channel(None,uid)
+        self.films.drop(scope,cutoff=cutoff)
         with self.lock:
             removed={h for h,row in self.rows.items() if row.get('scope')==scope
                      and not row.get('deleted') and row['ts']<=cutoff}
@@ -115,11 +128,15 @@ class Timeline:
         if type(body) is str:body=list(islice(qq._cq(body),128))
         if not isinstance(body,list):return
         items=[]
+        typed_videos=0
+        text_parts=[]
         for segment in body[:128]:
             if not isinstance(segment,dict) or len(items)>=12:continue
             t=segment.get('type')
             if t=='short_video':t='video'
             d=segment.get('data')
+            if t=='text' and type(d) is dict and type(d.get('text')) is str:
+                text_parts.append(d['text'])
             if type(d) is not dict or not isinstance(t,str) or t in ('image','text','sticker','mface','market_face','face'):continue
             if t=='reply' and identity(d.get('id')):
                 items.append(dict(kind='reply',ref=key(scope,d['id'])))
@@ -134,6 +151,10 @@ class Timeline:
                     uri=self.clips.add(kind,d,message=h)
                     if uri:self.media[h,len(items)]=uri
                 items.append(dict(kind=kind,label=LABEL[t],detail=safe(d.get('name'))))
+                if kind=='video':
+                    typed_videos+=''.join(text_parts).count('[视频]')
+                    text_parts.clear()
+                    if typed_videos:items[-1]['typed_before']=typed_videos
             elif t in ('share','json','xml'):
                 ref=qq.card_source(d)
                 try:title=qq._card(d) if t=='json' else d.get('title','')
@@ -189,13 +210,16 @@ class Timeline:
             row=dict(kind='recall',actor=actor,ref=h)
             with self.lock:
                 self.clips.drop(h)
+                self.films.drop(scope,mid)
                 self.media={k:v for k,v in self.media.items() if k[0]!=h}
                 self.rows[h]=dict(scope=scope,ts=ts,parts=[],deleted=True)
         elif t=='poke' and who and other:row=dict(kind='poke',actor=key(scope,who),target=key(scope,other))
-        elif t in SYSTEM:row=dict(kind='other',actor=key(scope,who),detail=SYSTEM[t])
+        elif t in SYSTEM:
+            row=dict(kind='other',actor=key(scope,who),detail=SYSTEM[t])
+            if t=='group_msg_emoji_like':row.update(faces=reactions(p),gone=p.get('sub_type')=='remove')
         else:return
         try:
-            if shown:self.put(scope,key(t,mid,who,other,ts),[row],ts,True)
+            if shown:self.put(scope,key(t,mid,who,other,ts,*(row.get('faces') or ()),*(['gone'] if row.get('gone') else ())),[row],ts,True)
         finally:
             # Never wait for SQLite while holding the timeline lock.
             if t=='group_recall':
@@ -261,7 +285,7 @@ class Timeline:
             if p['kind']=='recall' and p['ref'] in byref and p['ref'] in removed:
                 byref[p['ref']]['parts'][0]['label']=a+' 撤回了一条消息'
                 continue
-            label=(a+' 戳了戳 '+names.get(p['target'],'群成员') if p['kind']=='poke' else a+' 撤回了一条消息' if p['kind']=='recall' else a+p.get('detail',''))
+            label=(a+' 戳了戳 '+names.get(p['target'],'群成员') if p['kind']=='poke' else a+' 撤回了一条消息' if p['kind']=='recall' else a+said(p))
             lines.append(dict(side='system',kind='notice',status='notice',mid='notice'+h[:16],seq=h[:16],ts=z['ts'],body='',text='',images=[],basis=[],
                     parts=[dict(kind=p['kind'],label=label)]))
         lines.sort(key=lambda x:x['ts'])

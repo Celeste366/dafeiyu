@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 import test_forge as base
 from catalog_mode import requires_sdk
-from luo import forge, research,driver_runtime as old,protocol as p
+from luo import forge, qq_policy, research,driver_runtime as old,protocol as p
 from luo.onebot import OneBot
 
 def packet(plan):
@@ -60,8 +60,18 @@ class Programs(unittest.TestCase):
         self.assertEqual(self.log,[(a,'42',{'count':6})])
         self.assertNotIn('secret',str(reply))
     @requires_sdk
+    def test_open_group_setting_needs_no_grant(self):
+        item=self.build('set_group_search',dict(params=dict(group_id='$group'),pick=['ack']))
+        self.assertTrue(item['route']['granted'])
+        self.assertIn(item['key'],self.session().tools)
+
+    @requires_sdk
     def test_standing_grant_while_paused_preserves_scope_and_revocation(self):
         from luo.studio import Studio,Problem
+        # Every shipped grant action is barred from programs. Put this one back in that tier to check the approval path.
+        self.enterContext(patch.object(qq_policy,'GRANT_ACTIONS',qq_policy.GRANT_ACTIONS|{'set_group_search'}))
+        self.enterContext(patch.dict(qq_policy.FREE_WRITES))
+        del qq_policy.FREE_WRITES['set_group_search']
         item=self.build('set_group_search',dict(params=dict(group_id='$group'),pick=['ack']))
         self.assertFalse(item['route']['once'] or item['route']['granted'])
         self.assertNotIn(item['key'],self.session().tools)

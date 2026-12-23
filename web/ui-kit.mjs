@@ -39,9 +39,10 @@ export const segments = (app, path, label, options, {sub, value = app.get(path),
   html`${said(app, path)}<span class="seg" role="radiogroup" aria-label="${label}">${options.map(([v, text]) => html`<label><input type="radio" name="${path}" value="${v}"${change ? attr('data-change', true, change) : attr('data-save', true, path)}${attr('checked', String(v) === String(value))}><span>${text}</span></label>`)}</span>`, {sub, key: path});
 
 /** Whole number with − and +. The limits are the server's own. */
-export function stepper(app, path, label, {min, max, step = 1, unit = '', sub, value = app.get(path)} = {}) {
+export function stepper(app, path, label, {min, max, step = 1, coarse = Infinity, unit = '', sub, value = app.get(path)} = {}) {
+  const up = value >= coarse ? 5 : step, down = value > coarse ? 5 : step; // From coarse on, one press moves by five.
   const button = (to, sign, name) => html`<button type="button" data-do="step" data-arg="${path}" data-to="${to}" aria-label="${label}${name}"${attr('disabled', to < min || to > max)}>${sign}</button>`;
-  return row(label, html`${said(app, path)}<span class="step"><output class="num">${value} ${unit}</output><span>${button(value - step, '−', '减少')}${button(value + step, '+', '增加')}</span></span>`, {sub, key: path});
+  return row(label, html`${said(app, path)}<span class="step"><output class="num">${value} ${unit}</output><span>${button(value - down, '−', '减少')}${button(value + up, '+', '增加')}</span></span>`, {sub, key: path});
 }
 
 /** One-line text that saves when you leave it. Esc puts the old text back. */

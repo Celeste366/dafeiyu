@@ -22,6 +22,7 @@ class Line:
     reply: int | None
     reply_hint: str
     new: bool
+    quote_mid: str = ''
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ def _clean(text):
     text = ''.join(c for c in _BREAK.sub(' ', text) if unicodedata.category(c)[0] != 'C').strip()
     for pattern, short in _PLACEHOLDERS:
         text = pattern.sub(short, text)
+    text = re.sub(r'\[视频：(?:图[A-D]){1,3}\]', '[视频]', text)
     text = _HEADER.sub('＃ ', text)
     return _MARKER.sub(lambda m: '〔' + m[0].strip('—（） ') + '〕', text)
 
@@ -181,9 +183,14 @@ def _numbers(rows):
     return numbers
 
 
-def _texts(rows, image_mids):
+def _texts(rows, image_mids, trigger=''):
     images, texts = [], {}
-    for i, row in enumerate(reversed(rows)):
+    ordered = list(enumerate(reversed(rows)))
+    if trigger and (ask := next((row for row in rows if row['mid'] == trigger),None)):
+        # Allocate preliminary labels in the same order as the three final media slots.
+        ordered.sort(key=lambda pair: (pair[1]['mid'] != trigger, pair[1]['mid'] != ask['reply_to'],
+                                       pair[1]['speaker'] != ask['speaker']))
+    for i, row in ordered:
         mid, max_chars = row['mid'], 600 if i < 3 else 160
         labels = {}
 
@@ -225,7 +232,7 @@ def _render(lines, zone=localtime.DEFAULT):
 
 
 def build(db, room, now, *, bot, name='大肥鱼', seen_seq=0, timeline=None,
-          limit=45, floor=15, window=2400, chars=4200, image_mids=(), owner='', zone=localtime.DEFAULT) -> Scene:
+          limit=45, floor=15, window=2400, chars=4200, image_mids=(), owner='', zone=localtime.DEFAULT, trigger='') -> Scene:
     def withdrawn(mid):
         return timeline is not None and timeline.withdrawn(room, None, mid)
 
@@ -249,7 +256,7 @@ def build(db, room, now, *, bot, name='大肥鱼', seen_seq=0, timeline=None,
                 codes.append(target['speaker'])
         labels = names.table(db, room, codes, owner=owner, bot_name=name)
         labels_with_roles = dict(labels, self='你', all='全体成员')
-        texts, images = _texts(rows, image_mids)
+        texts, images = _texts(rows, image_mids, trigger)
         visible = texts.keys()
         lines = []
         for row in rows:
@@ -262,7 +269,7 @@ def build(db, room, now, *, bot, name='大肥鱼', seen_seq=0, timeline=None,
                 hint = f"{labels_with_roles[target['speaker']]}：{quoted}"
             lines.append(Line(numbers[mid], row['seq'], mid, who, labels_with_roles[who], row['ts'],
                               texts[mid], tuple(labels_with_roles[code] for code in row['at_codes']),
-                              reply, hint, row['seq'] > seen_seq))
+                              reply, hint, row['seq'] > seen_seq, reply_to if target else ''))
         text = _render(lines, zone)
         if len(text) <= chars or len(lines) <= 12:
             last_self = next((line for line in reversed(lines) if line.who == 'self'), None)

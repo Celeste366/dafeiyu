@@ -41,6 +41,26 @@ class Display(unittest.TestCase):
         self.assertTrue(other.withdrawn('10',None,'20'))
         self.assertFalse(other.withdrawn('11',None,'20'))
         self.assertFalse(other.has_clip('10','20'))
+    def test_reactions_show_which_face(self):
+        t,e=self.t,self.e
+        def react(*ids,kind='add',**more):
+            t.notice(dict(e,post_type='notice',notice_type='group_msg_emoji_like',sub_type=kind,operator_id=101,
+                          likes=[dict(emoji_id=i,count=1) for i in ids],**more))
+        react('128557');react('76');react('76',kind='remove');react('277');react('99999');react('x/../y')
+        t.notice(dict(e,post_type='notice',notice_type='group_msg_emoji_like',operator_id=101,likes='bad',time=e['time']-1))
+        scope=timeline.channel('10',None)
+        # A row kept by an older version has no face to show.
+        t.put(scope,'old',[dict(kind='other',actor=timeline.key(scope,'101'),detail='回应了消息')],e['time'],True)
+        def seen():
+            lines=[];t.enrich(scope,lines,{timeline.key(scope,'101'):'小明'},False)
+            return sorted(x['parts'][0]['label'] for x in lines)
+        with patch('luo.qq_faces._cache',(1,{'277':'汪汪'})):
+            # Same person, message and second: every reaction keeps its own line.
+            self.assertEqual(seen(),sorted(['小明用 😭 回应了消息','小明用 👍 回应了消息','小明取消了 👍 回应',
+                '小明用 [汪汪] 回应了消息']+['小明回应了消息']*4))
+            again=timeline.Timeline(self.app);self.addCleanup(again.clips.clear)
+            self.assertEqual(again.rows,t.rows)
+        self.assertNotIn('..',t.path.read_text())
     def test_private_no_cross_scope(self):
         t,e=self.t,self.e
         d=dict(e,message_type='private');del d['group_id']

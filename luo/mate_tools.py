@@ -40,9 +40,13 @@ class Found:
 
 
 _SECONDS = 90
-_MEMBER = frozenset('groups find recent around topics member public web_search read_page '
+_MEMBER = frozenset('groups find recent around topics member members public web_search read_page '
                     'snow_docs qq_action dev_status reply_delay direct image_match'.split())
 _LOCAL = frozenset('groups find recent around topics member image_match'.split())
+# The account's request queue, filesets and posts, and the public feed/comment objects
+# required by the corresponding writes. No friends' timeline or private inbox.
+_WRITE_INPUTS = frozenset({'get_doubt_friends_add_request', 'list_filesets', 'get_qzone_msg_list',
+                           'get_qzone_public_feeds', 'get_qzone_public_feed_detail', 'get_qzone_public_comments'})
 _MAKE = re.compile(
     r'(?:^\s*|(?:请|麻烦|帮我|帮忙|能不能|可以|想让你|给我|给你|给自己|需要|希望你|你来|你去|再|把|就|你).{0,16}?)'
     r'(?:[做写弄搞整建加改修]|学会|学一下|开发|实现|继续|开工|新增|添加|制作|创建|优化|更新)|'
@@ -87,8 +91,15 @@ def _private_permitted(s, ask, action, params, rooms):
 def _permitted(s, ask, action, params, owner, rooms):
     if type(action) is not str or qq_policy.FREE_WRITES.get(action) == 'send':
         return False
+    if action in qq_policy.MODERATION:
+        return True  # The broker checks the original target and refuses non-group calls.
     if not ask.room:
+        if action in ('set_group_add_request', '_send_group_notice', 'set_group_name', 'set_group_special_title'):
+            return True  # The broker requires a standing grant for the destination.
         return owner or _private_permitted(s, ask, action, params, rooms)
+    # For these writes the broker binds cross-scope grants to the actual destination.
+    if qq_policy.FREE_WRITES.get(action) in qq_policy._SCOPED:
+        return True
     if type(params) is not dict or str(params.get('group_id', ask.room)) not in (ask.room, '$group'):
         return False
     if action in qq_policy.PRIVATE_READS:
@@ -98,6 +109,12 @@ def _permitted(s, ask, action, params, owner, rooms):
     # A caller-supplied group_id cannot scope a global read. Require a
     # declared room parameter or a reference to the triggering message.
     fields = qq_policy._declared(action)
+    if action in _WRITE_INPUTS:
+        if not params.keys() <= fields.keys():
+            return False
+        if action == 'get_qzone_msg_list':
+            return str(params.get('target_uin', '$self')) in ('$self', str(s.app.bot))
+        return True
     if 'group_id' in fields:
         return True
     if 'message_id' in fields and 'id' not in params:
@@ -115,11 +132,21 @@ def _describe(s, ask):
     workshop_tools.describe(s, body=body, sender=ask.name,
                             quote=quote.get('said') or quote.get('text') or quote.get('body'))
     s.card_sources = []
+    s.qq_mentions = set()
+    replies = []
     for part in body[:128] if isinstance(body, list) else ():
+        if ask.room and isinstance(part, dict) and isinstance(part.get('data'), dict):
+            data = part['data']
+            uid = str(data.get('qq', ''))
+            if part.get('type') == 'at' and uid != s.app.bot and re.fullmatch('[1-9][0-9]{0,19}', uid):
+                s.qq_mentions.add(uid)
+            if part.get('type') == 'reply':
+                replies.append(str(data.get('id', '')))
         if isinstance(part, dict) and part.get('type') in ('json', 'share'):
             data = part.get('data')
             if isinstance(data, dict) and (source := qq.card_source(data)):
                 s.card_sources.append(source)
+    s.qq_quote = replies[0] if len(replies) == 1 and re.fullmatch(r'-?[1-9][0-9]{0,18}', replies[0]) else ''
     s.card_sources = [*s.card_sources, *(x for x in ask.cards if x not in s.card_sources)][:2]
 
 
@@ -129,13 +156,16 @@ class _Clock:
         self.end = time.monotonic() + _SECONDS
         self.guard = guard
         self.cancelled = False
+        self.interrupted = False
 
     def active(self):
         try:
-            if not self.cancelled and time.monotonic() < self.end and self.guard():
-                return time.monotonic() < self.end
+            if not self.cancelled and time.monotonic() < self.end:
+                if self.guard():
+                    return time.monotonic() < self.end
+                self.interrupted = True
         except Exception:
-            pass
+            self.interrupted = True
         self.cancelled = True
         return False
 
@@ -217,6 +247,24 @@ def _restrict(s, ask, owner, clock, urls, given):
             else:
                 value = clock.call(execute, *args, **kwargs)
             if value:
+                # Keep the actual moderation receipt even if the model drops or
+                # contradicts it when composing its answer.
+                if key == 'qq_action' and action in qq_policy.MODERATION:
+                    message, status = value[0].get('message'), value[0].get('status')
+                    s.qq_sent = ''
+                    target = params.get(qq_policy.MODERATION_TARGET[action]) if type(params) is dict else None
+                    act = action, str(target or '')
+                    # A later attempt at the same target supersedes a refusal, never a real receipt.
+                    s.moderation_receipts = [r for r in s.moderation_receipts
+                                             if not (r[1] == 'refused' and r[0] in (act, (action, '')))]
+                    if message and message != getattr(s, 'qq_clarify', ''):
+                        s.moderation_receipts.append((act, status, message))
+                    if status in ('ok', 'unknown'):
+                        s.moderation_succeeded = True
+                elif (key not in ('snow_docs', 'members') and
+                      (not isinstance(value[0], dict) or value[0].get('status') not in
+                       ('refused', 'denied', 'sealed', 'failed', 'unavailable', 'not_sent'))):
+                    s.other_results = True
                 # Collect actual results before the loop trims old events.
                 found = list(_links(value[0]))
                 if key == 'read_page':
@@ -261,11 +309,23 @@ def collect(studio, db, model, ask, *, now, guard) -> Found:
     s = None
 
     def finish(error='', text='', urls=()):
-        if not clock.active():
-            error = '超时了' if time.monotonic() >= clock.end else '中断了'
-            text, urls = '', ()
+        active = clock.active()
         if s is not None:
             s.guard = guard  # The deadline applies to lookup only, including its final scope check.
+        if not active:
+            expired = not clock.interrupted and time.monotonic() >= clock.end
+            error, text, urls = '超时了' if expired else '中断了', '', ()
+            # A timed-out model cannot cancel an acknowledged write. Never
+            # release unrelated lookup data without its final scope check.
+            sent = getattr(s, 'qq_sent', '')
+            if expired and (sent or getattr(s, 'moderation_succeeded', False)):
+                try:
+                    if s.qq_alive():
+                        error, text = '', ' '.join([*(r[2] for r in s.moderation_receipts), sent]).strip()
+                    else:
+                        error = '中断了'
+                except Exception:
+                    error = '中断了'
         return Found(text, tuple(urls), error, tuple(s.trace) if s else (), s)
 
     try:
@@ -274,6 +334,9 @@ def collect(studio, db, model, ask, *, now, guard) -> Found:
         # Construction only attaches tools. All group SQL runs here.
         s.thread = threading.get_ident()
         s.facts_only = True
+        s.moderation_receipts = []
+        s.qq_sent = ''
+        s.moderation_succeeded = s.other_results = False
         s.observing = False
         s.search_request = ask.text
         s.limits = dict(s.limits, turn_seconds=min(_SECONDS, s.limits['turn_seconds']))
@@ -290,6 +353,8 @@ def collect(studio, db, model, ask, *, now, guard) -> Found:
         payload = dict(task='群聊' if ask.room else '私聊', route='direct', speaker=ask.speaker,
                        text=ask.text, direct_text=ask.text, need=ask.need, recent=list(ask.recent),
                        quote=ask.quote, is_july=owner, local_time=s.date(now))
+        if s.qq_mentions or s.qq_quote:
+            payload['qq_targets'] = dict(at=len(s.qq_mentions), quote=bool(s.qq_quote))
         if hasattr(s, 'workshop_bridge'):
             s.workshop_bridge.body = payload
         if hasattr(s, 'read_programs'):
@@ -316,6 +381,9 @@ def collect(studio, db, model, ask, *, now, guard) -> Found:
             checked = False
         if not checked:
             return finish('中断了')
+        prefix = ' '.join([*(r[2] for r in s.moderation_receipts), getattr(s, 'qq_clarify', '')]).strip()
+        if prefix and (failure or not s.other_results):
+            return finish(text=prefix)
         if failure:
             return finish(failure)
         text = out.get('text') if type(out) is dict and out.get('move') == 'answer' else None
@@ -323,6 +391,8 @@ def collect(studio, db, model, ask, *, now, guard) -> Found:
             text = ''.join(c for c in text if not unicodedata.category(c).startswith('C')).strip()[:1200]
         else:
             text = ''
+        if prefix:
+            text = prefix + ('\n其余结果（群管以回执为准）\n' + text if text else '')
         if not text:
             if any(e.get('result', {}).get('status') in ('refused', 'denied', 'sealed')
                    for e in s.events if isinstance(e.get('result'), dict)):

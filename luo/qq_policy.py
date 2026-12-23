@@ -1,7 +1,7 @@
 """QQ 开放策略：每个 SnowLuma 动作归入 free / grant / sealed 三档。
 
-free    直接可用。所有只读动作，加上「当前会话内」的社交类写入。
-grant   管理、破坏、账号资料、发往别处。机主在工作台对「动作 × 范围」点一次，长期有效。
+free    直接可用。只读、当前会话内的互动和可逆管理、本账号资料等。
+grant   移除、转授权限、删除、指定流操作和跨范围写入。机主在工作台对「动作 × 范围」点一次，长期有效。
 sealed  凭证、登录态、设备、原始包、重启、清缓存。任何路径都不执行。
 
 本模块只做判定和记账，不接触网络。实际执行在 qq_broker。
@@ -42,35 +42,33 @@ _SEALED_NAME = re.compile(
     r'clean_cache|device|online_clients|model_show', re.I)
 
 GRANT_ACTIONS = frozenset({
-    # 群管理
-    'set_group_admin', 'set_group_admin_permissions', 'set_group_admin_receive_verify',
-    'set_group_kick', 'set_group_kick_members', 'set_group_leave', 'set_group_whole_ban',
-    'set_group_anonymous', 'set_group_anonymous_ban', 'set_group_special_title',
-    'set_group_name', 'set_group_portrait', 'set_group_remark', 'set_group_search',
-    'set_group_add_option', 'set_group_add_request', 'set_group_robot_add_option',
-    'set_group_member_invite_policy', 'set_group_member_permissions',
-    'set_group_new_member_history_visibility',
-    # 群公告、删除或移动文件、相册和闪传管理
-    '_send_group_notice', '_del_group_notice',
+    'set_group_admin', 'set_group_admin_permissions', 'set_group_kick', 'set_group_kick_members',
+    'set_group_leave', 'delete_friend', '_del_group_notice',
     'delete_group_file', 'delete_group_file_folder', 'delete_group_folder',
-    'move_group_file', 'rename_group_file', 'rename_group_file_folder', 'trans_group_file',
-    'del_group_album_media', 'create_flash_task', 'delete_flash_file', 'rename_flash_file',
+    'del_group_album_media', 'delete_flash_file', 'delete_custom_face',
+    'delete_qzone_msg', 'delete_qzone_public_comment', 'delete_qzone_public_reply',
     'upload_file_stream', 'test_download_stream',
-    # 好友关系和资料
-    'delete_friend', 'set_friend_add_request', 'set_doubt_friends_add_request',
-    'set_qq_avatar', 'set_qq_profile', 'delete_custom_face',
-    # QQ 空间
-    'send_qzone_msg', 'delete_qzone_msg', 'comment_qzone',
-    'set_qzone_profile', 'set_qzone_ban', 'set_qzone_msg_right',
-    'comment_qzone_public_feed', 'reply_qzone_public_feed', 'forward_qzone_public_feed',
-    'delete_qzone_public_comment', 'delete_qzone_public_reply',
-    'set_qzone_public_like', 'set_qzone_public_upvote', 'set_qzone_public_follow',
-    'set_qzone_public_comment_like',
-    'click_inline_keyboard_button',
 })
 
-# 当前会话内直接可用的社交类写入 → 范围规则名（见 _scope_issue）。指向别处时按 grant 处理。
+# 直接可用的写入 → 范围规则名（见 _scope_issue）。指向别处时按 grant 处理。
 FREE_WRITES = {
+    'set_group_whole_ban': 'group', 'set_group_name': 'group', 'set_group_remark': 'group',
+    'set_group_portrait': 'group', 'set_group_search': 'group', 'set_group_add_option': 'group',
+    'set_group_member_invite_policy': 'group', 'set_group_member_permissions': 'group',
+    'set_group_new_member_history_visibility': 'group', 'set_group_anonymous': 'group',
+    'set_group_anonymous_ban': 'group', 'set_group_special_title': 'group',
+    'set_group_robot_add_option': 'group', 'set_group_admin_receive_verify': 'group',
+    'set_group_add_request': 'group', '_send_group_notice': 'group',
+    'move_group_file': 'group', 'rename_group_file': 'group', 'rename_group_file_folder': 'group',
+    'trans_group_file': 'group', 'create_flash_task': 'account', 'rename_flash_file': 'account',
+    'set_friend_add_request': 'account', 'set_doubt_friends_add_request': 'account',
+    'set_qq_avatar': 'account', 'set_qq_profile': 'account', 'set_qzone_profile': 'account',
+    'send_qzone_msg': 'account', 'set_qzone_msg_right': 'account',
+    'click_inline_keyboard_button': 'interaction', 'comment_qzone': 'interaction',
+    'set_qzone_ban': 'interaction', 'comment_qzone_public_feed': 'interaction',
+    'reply_qzone_public_feed': 'interaction', 'forward_qzone_public_feed': 'interaction',
+    'set_qzone_public_like': 'interaction', 'set_qzone_public_upvote': 'interaction',
+    'set_qzone_public_follow': 'interaction', 'set_qzone_public_comment_like': 'interaction',
     'set_group_todo': 'room', 'complete_group_todo': 'room', 'cancel_group_todo': 'room',
     'add_group_tag': 'own', 'delete_group_tag': 'own',
     'create_group_file_folder': 'room', 'upload_group_file': 'room', 'upload_private_file': 'person',
@@ -100,8 +98,9 @@ FREE_WRITES = {
     'send_group_ai_record': 'send', 'send_custom_face': 'send', 'send_flash_msg': 'send',
     'send_tuwen_ark': 'send',
 }
-# 禁言、解禁、撤回：free，但只走既有群管流程（保护名单、限额、证据要求都在那里），这里不执行。
-MODERATION = frozenset({'set_group_ban', 'delete_msg'})
+# 禁言、解禁、撤回由当前群的 Moderator 同步核验和执行。
+MODERATION_TARGET = {'set_group_ban': 'user_id', 'delete_msg': 'message_id'}
+MODERATION = frozenset(MODERATION_TARGET)
 # 名字不以 get_ 等开头的只读动作。
 _READ_EXTRA = frozenset({'download_fileset'})
 _READ_NAME = re.compile(r'^[._]?(?:nc_)?(?:get|fetch|list|search|can|check|translate|ocr)_')
@@ -157,12 +156,16 @@ def is_write(action):
 def describe(action):
     """给模型和工作台看的一句话说明，与 tier() 同源。"""
     level = tier(action)
-    if action in MODERATION:
-        note = '沿用群管流程：在最终回复里用 moderation 字段提出，保护名单和限额不变。'
+    if action == 'set_group_ban':
+        note = 'user_id 必填。当前群直接禁言，duration 为秒，省略或超长按群管理上限，0 可解除本群其他管理员设的禁言。受开关、权限、保护名单和限额约束。'
+    elif action == 'delete_msg':
+        note = 'message_id 必填。当前群直接撤回自己的消息或本会话已知消息。受群管理开关约束，撤回他人消息还要核对权限、保护名单和限额。'
     elif action in PRIVATE_READS:
         note = f'与本人私聊时直接可用；读别人的私聊内容需要{owner_info.name}授权一次。'
-    elif FREE_WRITES.get(action) == 'own':
+    elif FREE_WRITES.get(action) in ('own', 'account'):
         note = '本账号直接可用，不接受本机文件路径。'
+    elif FREE_WRITES.get(action) == 'group':
+        note = '当前群及群内成员可直接操作，指向其他群或从私聊操作需授权一次，不接受本机路径。'
     elif FREE_WRITES.get(action) == 'room':
         note = f'当前群直接可用，指向其他群需要{owner_info.name}授权一次。'
     elif action in FREE_WRITES:
@@ -236,7 +239,8 @@ def _declared(action):
 
 
 def _group_bound(action, declared):
-    return 'group_id' in declared or action in sdk_shapes.OPEN_PARAMS and '_group_' in action
+    return ('group_id' in declared or FREE_WRITES.get(action) == 'group'
+            or action in sdk_shapes.OPEN_PARAMS and '_group_' in action)
 
 
 def resolve(action, params, ctx):
@@ -273,8 +277,10 @@ def resolve(action, params, ctx):
         out['group_id'] = qq_scope.number(ctx.room)
     if action == 'set_group_card' and 'user_id' not in out and ctx.bot:
         out['user_id'] = int(ctx.bot)
-    if tier(action) != FREE:
+    if tier(action) != FREE or action in MODERATION:
         return out              # 管理类动作的对象必须明确写出，不替她猜
+    if family == 'group' and declared.get('user_id') and 'user_id' not in out and out.keys() - declared.keys():
+        raise ValueError('请明确填写 user_id。')  # A misspelled target must not become the asker.
     if 'user_id' not in out and not has_user and ctx.peer and (declared.get('user_id') or
                                                 not in_group and 'user_id' in declared and family):
         out['user_id'] = int(ctx.peer)
@@ -303,7 +309,39 @@ def _nodes(value):
 _GROUP_ONLY = '只适用于当前群'
 
 
-def _scope_issue(action, p, ctx):
+_SCOPED = ('account', 'interaction', 'group')
+
+
+def _outside(family, params, ctx):
+    """Public feeds, comments, replies and buttons can embed their own targets."""
+    allowed = {ctx.bot} if family == 'account' else {ctx.bot, ctx.peer}
+    groups, people = [], []
+
+    def visit(value):
+        if type(value) is list:
+            for item in value:
+                visit(item)
+        elif type(value) is dict:
+            for key, item in value.items():
+                field = re.sub(r'([a-z])([A-Z])', r'\1_\2', key).lower()
+                if field in ('group_id', 'group_code'):
+                    groups.append(str(qq_scope.number(item)))
+                elif field in _USER_KEYS or field in ('author_uin', 'owner_uin'):
+                    people.append(str(qq_scope.number(item)))
+                elif field in _LIST_IDS:
+                    if type(item) is not list or not item:
+                        raise ValueError('目标编号列表无效')
+                    target = groups if field == 'group_ids' else people
+                    target.extend(str(qq_scope.number(n)) for n in item)
+                else:
+                    visit(item)
+
+    visit(params)
+    return ([g for g in groups if g != ctx.room] +
+            ['private:' + uid for uid in people if family != 'group' and uid not in allowed])
+
+
+def _scope_issue(action, p, ctx, targets):
     """free 写入是否落在当前会话内。返回空串表示在范围内，否则是给人看的原因。"""
     family = FREE_WRITES.get(action)
     in_group = ctx.kind == 'group' and bool(ctx.room)
@@ -311,13 +349,20 @@ def _scope_issue(action, p, ctx):
     users = [str(p[k]) for k in _USER_KEYS if p.get(k) is not None]
     if group is not None and not (in_group and str(group) == ctx.room):
         return '目标群不是当前会话'
-    if any(key in p for key in _LIST_IDS):
+    if family in _SCOPED:
+        if family == 'group' and not (in_group and group is not None) and 'group_ids' not in p:
+            if action == 'set_group_add_request' and ctx.kind == 'private':
+                return '私聊处理入群申请需授权一次'
+            return _GROUP_ONLY
+        if targets:
+            return '对象不在当前范围内'
+    elif any(key in p for key in _LIST_IDS):
         return '多个目标须分别授权'
     if not family:
         return ''
     if p.get('message_id') is not None and not ctx.knows(p['message_id']):
         return '这条消息不在当前会话的近期消息里'
-    if family == 'own':
+    if family in _SCOPED or family == 'own':
         return ''
     if family == 'send':
         if any(not ctx.knows(ref) for key in ('message', 'messages') for ref in _nodes(p.get(key))):
@@ -346,7 +391,7 @@ def _scope_issue(action, p, ctx):
     return '' if users and all(u in allowed for u in users) else '对象不是当前互动者'
 
 
-def _targets(action, p):
+def _targets(action, p, ctx):
     """The destination of a grant. Group members are not private recipients."""
     family = FREE_WRITES.get(action)
     groups = [str(g) for g in p.get('group_ids', ())]
@@ -357,8 +402,13 @@ def _targets(action, p):
                        or action == 'forward_group_single_msg' or p.get('message_type') == 'group'):
         raise ValueError('缺少目标群')
     if groups and (family == 'person' or action in _PRIVATE_SEND or action in
-                   ('delete_friend', 'set_qzone_ban', 'mark_private_msg_as_read') or p.get('message_type') == 'private'):
+                   ('delete_friend', 'mark_private_msg_as_read') or p.get('message_type') == 'private'):
         raise ValueError('私聊对象不能混用群号')
+    if family in _SCOPED:
+        targets = _outside(family, p, ctx)
+        if action == 'set_group_add_request' and ctx.kind == 'private' and not groups and not targets:
+            return ['private']
+        return targets
     if groups and group_action and family != 'send':
         return groups
     users = [p[k] for k in _USER_KEYS if k in p]
@@ -390,7 +440,7 @@ def decide_call(action, params, ctx, grants, *, external_read=False, read_access
             targets += [str(g) for g in bound.get('group_ids', ())]
             targets = [t for t in targets if not access.allowed(t)]
         else:
-            targets = _targets(action, bound)
+            targets = _targets(action, bound, ctx)
     except (ValueError, TypeError, AttributeError) as exc:
         return 'refused', str(exc) or '参数或会话无效'
     reason = ''
@@ -398,14 +448,15 @@ def decide_call(action, params, ctx, grants, *, external_read=False, read_access
         if is_read(action):
             reason = '未核实目标会话的读取权限' if targets else ''
         else:
-            reason = _scope_issue(action, bound, ctx)
+            reason = _scope_issue(action, bound, ctx, targets)
         if action in MODERATION:
             group = bound.get('group_id')
             if ctx.kind != 'group' or not ctx.room or group is not None and str(group) != ctx.room:
-                return 'refused', '禁言、解禁和撤回只在当前群按群管流程处理'
+                return 'refused', '禁言、解禁和撤回只能在当前群操作。'
             return 'run', dict(tier=FREE, route='moderation', params=bound, scope=ctx.scope)
         if reason == _GROUP_ONLY:
-            return 'refused', '这个动作只适用于群聊'
+            return 'refused', ('私聊里要写明 group_id，不知道就问对方群号' if ctx.kind == 'private'
+                               else '这个动作只适用于群聊')
         if not reason:
             route = 'send' if FREE_WRITES.get(action) == 'send' else 'direct'
             return 'run', dict(tier=FREE, route=route, params=bound, scope=ctx.scope)

@@ -5,11 +5,13 @@ from urllib.parse import urlsplit
 
 
 _MEDIA = re.compile(r'(?:^|_)(?:file|files|file_id|url|src|uri|path|cover|thumb|thumbnail|'
-                    r'image|images|video|record|voice|audio|pic|picture|avatar|poster|media|base64)'
+                    r'image|images|img|imgs|video|record|voice|audio|pic|pics|picture|pictures|avatar|portrait|poster|media|base64)'
                     r'(?:_?(?:url|src|uri|path|file))?$', re.I)
 _OPAQUE = re.compile(r'[A-Za-z0-9_-]+(?:\.image)?|[a-f0-9]{16,64}\.(?:amr|silk|mp4|jpg|png|gif|webp)', re.I)
 _DATA = re.compile(r'(?:base64://|data:[\w.+-]+/[\w.+-]+;base64,)(.+)', re.I)
 _INVALID = '不接受本机路径，改用 http(s) 链接、base64:// 或 QQ 返回的文件标识'
+_GROUP_FILES = {'move_group_file', 'rename_group_file', 'trans_group_file', 'get_group_file_url', 'delete_group_file'}
+_GROUP_FILE_ID = re.compile(r'/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I)
 
 
 def _media(value, key):
@@ -51,6 +53,10 @@ def normalize(action, params):
             for name, item in value.items():
                 if type(name) is not str:
                     raise ValueError('消息字段无效')
+                if (depth == 0 and name == 'file_id' and action in _GROUP_FILES
+                        and type(item) is str and _GROUP_FILE_ID.fullmatch(item)):
+                    result[name] = item
+                    continue
                 field = re.sub(r'([a-z])([A-Z])', r'\1_\2', name.strip()).lower()
                 source = bool(_MEDIA.search(field)) or (field == 'data' and (media or kind in
                     ('image', 'video', 'record', 'audio', 'file', 'voice', 'short_video')))

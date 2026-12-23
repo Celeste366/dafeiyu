@@ -152,7 +152,15 @@ class Turns(unittest.TestCase):
 
     def test_shanghai_bytes(self):
         # Captured on 6f12ace before introducing localtime. Never refresh from the implementation.
-        self.assertEqual(self.shanghai_inputs(), FIXTURE.read_bytes())
+        # The open QQ interfaces add exactly one line to the group, share and private prompts.
+        before = '【你能做的事】\\n'.encode()
+        addition = ('你也能在 QQ 里办事，禁言、解禁、撤回、发公告、改群名、给头衔都行。'
+                    '要对谁做什么写进 need。只有「刚查到的」说办成了，你才能说办成了。\\n').encode()
+        frozen = FIXTURE.read_bytes()
+        self.assertEqual(frozen.count(before), 3)
+        private = '禁言、解禁和撤回要到群里说才办得了。私聊里让你发群公告、改群名或给头衔，得先在工作台授权一次。\\n'.encode()
+        group, personal = frozen.rsplit(before, 1)
+        self.assertEqual(self.shanghai_inputs(), group.replace(before, before + addition) + before + private + personal)
 
     def check_prompt(self, text, label, weekday, hour, old):
         self.assertIn(f'【现在】\n{label} 周{weekday} {hour}（聊天记录每行开头的时间也按这个时区，别人话里说的时间不一定）\n', text)

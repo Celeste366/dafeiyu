@@ -6,7 +6,7 @@ import {local} from './ui-bubbles.mjs';
 import {face} from './ui-sea.mjs';
 
 const MODES = [['auto', '自然参与'], ['direct', '点名回复'], ['mute', '暂停']];
-const WHY = {工作台请求: '由你解除', 心情冷却: '已平复情绪', 本人道歉: '对方已道歉', 持续辱骂: '持续辱骂', 明显辱骂: '辱骂', 恶意刷屏: '刷屏', 骚扰: '骚扰'};
+const WHY = {工作台请求: '由你解除', 心情冷却: '已平复情绪', 本人道歉: '对方已道歉', 持续辱骂: '持续辱骂', 明显辱骂: '辱骂', 恶意刷屏: '刷屏', 骚扰: '骚扰', 群聊请求: '群友提出'};
 const FIRST = 6;
 
 /** The state only carries one group in full, so the others are read one by one and kept while the page is open. */
@@ -34,29 +34,29 @@ function standing(app, r, on) {
   if (r.mode === 'mute') return ['已暂停，不管理此群聊', ''];
   if (!c.moderateMute && !c.moderateRecall && !c.moderateRelease) return ['未启用任何操作', ''];
   if (!m) return [m === null ? '无法获取她在此群聊的身份' : '正在检查管理员权限', ''];
-  return {owner: ['她是群主，可以管理', 'ok-text'], admin: ['她是管理员，可以管理', 'ok-text'], member: ['她不是管理员，无法管理', 'warn']}[m.role] || ['尚未确认管理员权限，确认后才会管理', ''];
+  return {owner: ['她是群主，可以管理', 'ok-text'], admin: ['她是管理员，可以管理', 'ok-text'], member: ['她不是管理员，只能撤回自己的消息', 'warn']}[m.role] || ['尚未确认管理员权限，确认后才会管理他人', ''];
 }
 
 function warden(app, on) {
   const ready = !!app.S.current?.moderation, able = app.S.rooms.some(r => ['owner', 'admin'].includes(orderIn(app, r.room)?.role));
-  const c = app.S.controls, does = c.moderateMute && c.moderateRecall ? '将禁言辱骂她的人，并撤回辱骂、骚扰和刷屏消息。' : c.moderateMute ? '将禁言辱骂她的人，但不撤回消息。' : c.moderateRecall ? '将撤回辱骂、骚扰和刷屏消息，但不禁言。'
-    : c.moderateRelease ? '禁言和撤回均已关闭，仅会提前解除禁言。' : '未启用任何操作。';
-  const line = !ready ? '无法获取群管理状态。' : !on ? '不会禁言成员或撤回他人的消息。' : app.S.paused ? '发言已暂停，恢复后才会管理群聊。' : able ? does : '仅在她担任管理员的群聊中生效。';
+  const c = app.S.controls, does = [c.moderateMute && '禁言', c.moderateRelease && '解除禁言', c.moderateRecall && '撤回消息'].filter(Boolean);
+  const doing = does.length ? `群友可以让她${does.join('、')}，她也会自行处理辱骂和刷屏。` : '未启用任何操作。';
+  const line = !ready ? '无法获取群管理状态。' : !on ? '不会禁言成员，也不会撤回消息。' : app.S.paused ? '发言已暂停，恢复后才会管理群聊。' : able ? doing : '她在各群聊中都不是管理员，只能撤回自己的消息。';
   return html`<label class="warden ${on ? 'on' : ''}" data-key="warden">${face(72, on ? 'focus' : app.look)}<span class="main"><b>群管理</b><small>${line}</small><small>适用于所有群聊。</small>${said(app, 'govern')}</span>
     <input class="switch" type="checkbox" role="switch" data-change="govern" aria-label="群管理"${attr('checked', on)}${attr('disabled', !ready || app.note('govern').busy)}></label>`;
 }
 
 function rules(app, on) {
-  const s = app.S.settings.moderation || {}, c = app.S.controls, most = Math.min(5, s.muteMaxMinutes); // She never goes beyond five minutes.
+  const s = app.S.settings.moderation || {}, most = s.muteMaxMinutes;
   return html`<div class="rules ${on ? '' : 'resting'}" data-key="rules"${attr('inert', !on)}>
     ${group('允许的操作', html`
-      ${toggle(app, 'controls.moderateMute', '禁言辱骂她的人', {sub: '仅在她真正生气时执行。'})}
-      ${toggle(app, 'controls.moderateRecall', '撤回辱骂、骚扰和刷屏消息', {sub: '同一内容重复 3 次视为刷屏。'})}
-      ${toggle(app, 'controls.moderateRelease', '提前解除禁言', {sub: '对方道歉或她情绪平复后执行。'})}`, {key: 'may'})}
+      ${toggle(app, 'controls.moderateMute', '禁言', {sub: '群友提出时执行。有人辱骂她且她真正生气时，也会自行禁言。'})}
+      ${toggle(app, 'controls.moderateRecall', '撤回消息', {sub: '群友提出时执行。遇到辱骂、骚扰，或同一内容重复 3 次时，也会自行撤回。'})}
+      ${toggle(app, 'controls.moderateRelease', '解除禁言', {sub: '群友提出时执行，包括其他管理员设置的禁言。对于她自行设置的禁言，对方道歉或她情绪平复后也会解除。'})}`, {key: 'may'})}
     ${group('限制', html`
-      ${stepper(app, 'settings.moderation.muteMaxMinutes', '单次禁言上限', {min: 1, max: 5, value: most, unit: '分钟', sub: most > 2 ? `首次为 2 分钟，同一天内再次违规时最长 ${most} 分钟。` : ''})}
-      ${stepper(app, 'settings.moderation.perPersonDaily', '每人每天操作上限', {min: 1, max: 2, unit: '次'})}
-      ${stepper(app, 'settings.moderation.perHour', '每小时操作上限', {min: 1, max: 5, unit: '次', sub: '所有群聊合计，包括解除禁言。'})}`, {key: 'limits'})}
+      ${stepper(app, 'settings.moderation.muteMaxMinutes', '单次禁言上限', {min: 1, max: 10, value: most, unit: '分钟', sub: `群友未说明时长时，按此上限禁言。${most > 2 ? `她自行禁言时，首次为 2 分钟，同一天内再次违规时为 ${Math.min(5, most)} 分钟。` : ''}`})}
+      ${stepper(app, 'settings.moderation.perPersonDaily', '每人每天操作上限', {min: 1, max: 20, unit: '次'})}
+      ${stepper(app, 'settings.moderation.perHour', '每小时操作上限', {min: 1, max: 60, coarse: 10, unit: '次', sub: '所有群聊合计，包括解除禁言，不包括撤回她自己的消息。'})}`, {key: 'limits'})}
   </div>`;
 }
 
@@ -78,7 +78,8 @@ function places(app, on) {
   }), {key: 'places', note: html`自然参与：由她自行决定何时发言。点名回复：仅在提到她或回复她时发言。暂停：不读取新消息，也不发言。`, aside: html`<a class="text" href="#settings/chats">选择群聊</a>`});
 }
 
-const PAST = {mute: x => `禁言 ${x.seconds ? Math.round(x.seconds / 60) + ' 分钟' : ''}`.trim(), recall: () => '撤回一条消息', release: () => '解除禁言'};
+const length = s => [s >= 60 && Math.floor(s / 60) + ' 分钟', s % 60 && s % 60 + ' 秒'].filter(Boolean).join(' ');
+const PAST = {mute: x => `禁言 ${x.seconds ? length(x.seconds) : ''}`.trim(), recall: () => '撤回一条消息', release: () => '解除禁言'};
 const MARK = {sent: ['check', ''], unknown: ['info', '已提交，结果未知'], blocked: ['close', '未执行。可能是权限不足、已超时或已达操作上限']};
 function lately(app, on) {
   const all = everywhere(app, 'recent').sort((a, b) => b.at - a.at), shown = app.ui.all ? all : all.slice(0, FIRST);
@@ -110,7 +111,7 @@ export default {
     all(app) { app.ui.all = true; app.draw(); },
     async govern(app, el) {
       const enabled = el.checked;
-      const ok = await app.confirm(enabled ? {title: '要打开群管理吗？', text: '适用于所有群聊，仅在她担任管理员时执行。正在生成的回复将取消。', yes: '打开'}
+      const ok = await app.confirm(enabled ? {title: '要打开群管理吗？', text: '适用于所有群聊。她需要是管理员，才能禁言成员或撤回他人的消息。正在生成的回复将取消。', yes: '打开'}
         : {title: '要关闭群管理吗？', text: '适用于所有群聊。正在生成的回复将取消。现有禁言将在到期后自动解除，且无法在此提前解除。', yes: '关闭', bad: true});
       if (!ok) return app.draw();
       await app.run('govern', async () => {

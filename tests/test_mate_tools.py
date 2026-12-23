@@ -70,7 +70,7 @@ class ToolTurn(unittest.TestCase):
         return self.model.generate.call_args_list[index].args[1]
 
     def test_final_tools_depend_on_requester_only(self):
-        member = set('groups find recent around topics member public web_search read_page '
+        member = set('groups find recent around topics member members public web_search read_page '
                      'snow_docs qq_action dev_status reply_delay ws_demo custom_qq_demo'.split())
         extra = set('build request_tool learn_extension design_extension save_need future_tool'.split())
         for uid, expected in [('2', member), ('1', member | extra)]:
@@ -295,6 +295,18 @@ class ToolTurn(unittest.TestCase):
             self.app.dev.submit.reset_mock()
         self.collect(calls, ANSWER, ask=replace(ask, room='', text='就按这个方案来'))
         self.app.dev.submit.assert_called_once()
+
+    def test_private_group_requests_reach_approval_but_not_moderation(self):
+        ask = replace(self.ask, room='')
+        requests = [action('set_group_add_request', flag='sample'), action('set_group_name', group_id=10),
+                    action('set_group_special_title', group_id=10, user_id=3)]
+        if '_send_group_notice' in qq_policy.snow_catalog.ACTIONS:
+            requests.append(action('_send_group_notice', group_id=10, content='样例'))
+        result = self.collect(lookup(*requests, action('set_group_ban', user_id=3),
+                                     action('delete_msg', message_id=31)), ANSWER, ask=ask)
+        self.assertEqual([e['result']['status'] for e in result.session.events],
+                         ['needs_grant'] * len(requests) + ['refused', 'refused'])
+        self.wire.policy_call.assert_not_called()
 
     def test_private_member_actions_scoped_before_broker(self):
         ask = replace(self.ask, room='')

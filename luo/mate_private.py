@@ -11,7 +11,7 @@ import threading
 from types import SimpleNamespace
 
 from . import owner as owner_info
-from . import bili_card, cards, extensions, limits, localtime, mate, model, names, onebot, pacing, rhythm, scene, timeline, turns, voice
+from . import bili_card, cards, extensions, limits, localtime, mate, model, names, onebot, pacing, rhythm, scene, timeline, turns, video, voice
 from . import private_inbox as base
 from .quote import request_quote
 
@@ -113,7 +113,7 @@ def _scene(box, burst, name, pictures, now, zone=localtime.DEFAULT):
     lines, own, photos = [], [], []
     for seq, mid, ts, text, answer, sent, receipt, status in rows:
         job = current.get(mid)
-        if ts <= cutoff and not job:
+        if ts <= cutoff and (not job or job.video):
             continue
         if not box._recalled(uid, mid) and (job or status not in ('thinking','stopped','resumed')):
             body = _clean(job.text if job else text)
@@ -155,7 +155,7 @@ def _scene(box, burst, name, pictures, now, zone=localtime.DEFAULT):
                 old = targets.get(target)
                 hint = f'{old.name}：{old.text[:24]}' if old else hints.get(line.mid, '')
             rendered.append(replace(line, n=numbers[line.mid], reply=numbers.get(target),
-                                    reply_hint=hint, text=_middle(line.text, size) if line.new else
+                                    reply_hint=hint, quote_mid=target or '', text=_middle(line.text, size) if line.new else
                                     scene._short(line.text, 600 if i>=len(lines)-3 else 160)))
         text = scene._render(rendered, zone)
         if len(text) <= 3500:
@@ -294,6 +294,11 @@ class Turn:
                      names.clean(box.contacts[self.uid].get('name')) or '对方')
         self.burst, self.sent, self.trace = [], [], []
         self.pictures = {}
+        self.films = getattr(getattr(self.app,'timeline',None),'films',None)
+        self.scope = timeline.channel(None,self.uid)
+        self.used_films = {}
+        self.video_until = 0
+        self.unsupported = False
         self.session = self.request = None
         self.refreshed = False
         self.lookup = None
@@ -306,6 +311,8 @@ class Turn:
         # Once she has gone to look something up, the wait no longer expires the answer.
         waited = self.lookup is not None
         return (self.app.controls.get('mate') and self.box._allowed(self.last, ignore_age=waited)
+                and all(entry.sent > self.box._cutoff(self.uid) for entry in self.used_films.values())
+                and all(not j.video or j.ts > self.box._cutoff(self.uid) for j in self.burst)
                 and all(not self.box._recalled(self.uid, getattr(j, 'used_quote', ''))
                         for j in self.burst[:-1]))
 
@@ -388,22 +395,36 @@ class Turn:
         return len(self.burst) > count
 
     def _images(self):
-        jobs = [j for j in self.burst if j.images]
-        if not jobs and not self.pictures:
+        # A question about an earlier picture holds that picture without having its own.
+        jobs = [j for j in reversed(self.burst) if j.images or j.mid in self.pictures]
+        if not jobs and not self.last.video:
             jobs = [self.last]
+        if not jobs:
+            return
+        newest = next((j for j in jobs if j.images),jobs[0])
+        jobs.sort(key=lambda j: (j is not self.last, j.mid != self.last.quoted))
+        pictures = {}
+        capacity = 3
         for j in jobs:
-            if j.mid in self.pictures:
-                continue
-            capacity = 3-sum(map(len, self.pictures.values()))
-            if capacity <= 0:
+            if not capacity:
                 break
+            if j.mid in self.pictures:
+                pictures[j.mid] = dict(list(self.pictures[j.mid].items())[:capacity])
+                capacity -= len(pictures[j.mid])
+                continue
             loaded = []
-            result = self.box._pictures(j, j.rows, self.trace, loaded=loaded, capacity=capacity)
+            # Earlier images fill free slots without replacing the most recent follow-up image,
+            # unless they take every slot before it is reached.
+            remember = j is newest or newest.mid not in pictures and len(j.images) >= capacity
+            result = self.box._pictures(j, j.rows, self.trace, loaded=loaded, capacity=capacity,
+                                        remember=remember)
             if result is None:
                 return
             imgs, _, _, _, prior, _ = result
             if imgs:
-                self.pictures[j.mid] = dict(enumerate(imgs) if prior else zip(loaded, imgs))
+                pictures[j.mid] = dict(enumerate(imgs) if prior else zip(loaded, imgs))
+                capacity -= len(imgs)
+        self.pictures = pictures
 
     def _parse(self, raw, view, own, sources, allow, question, retry):
         if not allow and isinstance(raw, dict) and str(raw.get('need') or '').strip():
@@ -440,6 +461,32 @@ class Turn:
             self._images()
             now = base._now()
             view, own = _scene(self.box, self.burst, self.name, self.pictures, now, self.zone)
+            watched = self.films and video.pending(self.films,self.scope,video.relevant(view,self.last.mid))
+            if watched:
+                if not self.video_until:
+                    self.video_until = base.time.monotonic()+video._WAIT
+                burst = self.burst
+                while video.waiting(self.films,self.scope,watched):
+                    remaining = self.video_until-base.time.monotonic()
+                    if remaining <= 0:
+                        break
+                    yield min(.1,remaining)
+                    self._prune()
+                    if not self.guard():
+                        return
+                self._prune()
+                if not self.guard():
+                    return
+                if self.burst is not burst:
+                    continue  # A recalled message may have held slots or hidden an earlier picture.
+                now = base._now()
+                view, own = _scene(self.box, self.burst, self.name, self.pictures, now, self.zone)
+            photos = [self.pictures[mid][idx-1] for _,mid,idx in view.images]
+            view,images,used,unseen = video.attach(view,photos,self.films,self.scope,self.last.mid,self.zone)
+            self.used_films.update(used)
+            if all(j.display_only for j in self.burst) and not any(j.mid in used for j in self.burst):
+                self.unsupported = True
+                return
             diary, silent = _diary(self.box, self.burst[0], now)
             question = any(_QUESTION.search(j.text) for j in self.burst)
             required = bool(facts or silent and question)
@@ -448,8 +495,9 @@ class Turn:
             prompt = mate.user(view, private=True, clock=localtime.now_line(now, self.zone),
                 why='对方戳了戳你。' if self.last.notice else '对方刚发来最后几条。',
                 people=[_person(self.box, self.uid, self.name, self.relationship, now, shared)],
-                diary=diary, facts=facts, extra=extra)
-            images = [self.pictures[mid][idx-1] for _, mid, idx in view.images]
+                diary=diary, facts=facts, extra='\n'.join(filter(None,(extra,video._MISSING if unseen else '',
+                    video._MISSING_PHOTO if len(view.images)<len(photos) else ''))))
+            self.attached = tuple(images)
             self.view = view
             allow = self.lookup is None and not facts and self.app.controls.get('lookup','off') != 'off'
             if not self.guard():
@@ -594,7 +642,7 @@ class Turn:
         quote = next((q for job in reversed(self.burst) if job.quoted and (q := self.box._quoted(job))), None)
         if quote:
             quote = dict(who='你' if quote['side'] == 'self' else self.name, said=quote['text'])
-        images = tuple(self.pictures[mid][idx-1] for _, mid, idx in self.view.images)
+        images = self.attached
         ask = mate_tools.Ask(room='', uid=self.uid, mid=j.mid, name=self.name, speaker='',
             text='\n'.join(job.text for job in self.burst), need=need, recent=recent, quote=quote,
             images=images, raw=raw, private=lambda q: self._search(j, q), zone=self.zone)
@@ -673,7 +721,7 @@ class Turn:
             if not self.guard():
                 return self.finish('skipped')
             if reply is None:
-                return self.finish('failed')
+                return self.finish('unsupported' if self.unsupported else 'failed')
             self._social(reply)
             status = yield from self._send(reply)
             if status == 'refresh':

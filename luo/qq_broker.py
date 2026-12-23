@@ -14,7 +14,7 @@ import time
 import weakref
 
 from . import owner as owner_info
-from . import qq_policy as policy, qq_scope, qq_scaffold as sdk, snow_tools as snow, timeline
+from . import moderation, qq_policy as policy, qq_scope, qq_scaffold as sdk, snow_tools as snow, timeline
 
 NEVER = 4102444800          # 2100-01-01。待办不过期；旧版工作台靠 until 判断是否还能点。
 
@@ -23,17 +23,17 @@ NEVER = 4102444800          # 2100-01-01。待办不过期；旧版工作台靠 
 def _owner_text():
     global _GUIDE
     _GUIDE = (
-        '调用任意 QQ 接口。action 是 snow_docs 查到的准确接口名，params 是参数对象，可省略。'
-        '当前群、当前互动者、当前消息可以不填，或写 $group / $actor / $message / $self；'
+        '调用任意 QQ 接口。action 是 snow_docs 查到的准确接口名，params 是参数对象，没有参数时可省略。'
+        '可用 $group / $actor / $message / $self 指定当前群、互动者、消息和自己。'
         '读取结果里出现的真实编号可以直接用于后续调用。'
-        '只读接口和当前会话内的互动（戳一戳、表情回应、点赞、已读、精华、自己的群名片、发各种消息段）直接执行并返回完整数据。'
-        f'status=needs_grant 表示管理类动作已在工作台挂出待办，{owner_info.name}点一次后长期可用，这一轮不要说已完成。'
-        'status=sealed 永不开放。status=unknown 是结果不明，不要重试，也不要说成功。'
-        '禁言、解禁、撤回不在这里执行，沿用最终回复里的 moderation 字段。')
+        '本群改名、发公告、改头衔、全员禁言等和本账号资料可直接操作。'
+        '本群用 members 核对对象。set_group_ban 的 user_id 必填，duration 是秒，省略用群管理上限，0 解禁。'
+        'delete_msg 的 message_id 必填。按群管理开关和限额当场执行，以回执中的实际时长为准。'
+        f'踢人、授予管理权、删除和跨范围等操作遇到 needs_grant，要等{owner_info.name}在工作台授权一次。'
+        '只有 ok 才算成功。refused 要说清原因，sealed 永不开放，unknown 结果不明，不重试。')
 
 
 _UNKNOWN = '未取得有效回执，结果未知，不重试'
-_MODERATION = '禁言、解禁、撤回沿用群管流程：在最终回复 JSON 里用 moderation 字段提出，保护名单和限额不变。这里没有执行。'
 _HISTORY = ('get_group_msg_history', 'get_friend_msg_history', 'get_essence_msg_list')
 _active = None              # 最近创建的 Broker（弱引用），供模块级 execute 使用
 
@@ -178,7 +178,22 @@ class Broker:
         if verdict == 'needs_grant':
             return self._request(action, detail['scope'], detail['reason'], detail['params'])
         if detail['route'] == 'moderation':
-            return dict(status='delegated', message=_MODERATION)
+            moderator = getattr(self.lab.app, 'moderator', None)
+            if not moderator:
+                return dict(status='unavailable', message='群管理尚未启动。')
+            field = policy.MODERATION_TARGET[action]
+            if type(params) is not dict or field not in params:
+                return dict(status='refused', message=f'请明确填写 {field}。')
+            def call(wire, name, args, valid):
+                return self._call(wire, name, ctx, args, valid)
+            def sent(message):
+                if _session is not None:
+                    _session.qq_sent = message
+            result = moderator.execute(action, detail['params'], ctx, guard, call,
+                                       getattr(_session, 'qq_names', None), sent)
+            if result['status'] in ('ok', 'unknown'):
+                self._receipt(action, 'confirmed' if result['status'] == 'ok' else 'unknown', result['message'])
+            return result
         result = self._run(action, detail, ctx, guard, access, external_read)
         if access.checked and hasattr(_session, 'related'):
             _session.related.update(access.checked)
@@ -229,6 +244,11 @@ class Broker:
             return dict(status='unknown', message=_UNKNOWN)
         if not write:
             try:
+                if action == 'get_doubt_friends_add_request' and ctx.kind == 'group' and type(reply) is list:
+                    # group_code describes how an applicant found this account,
+                    # not a group transcript. Omit it before checking chat scopes.
+                    reply = [{k: v for k, v in row.items() if k != 'group_code'}
+                             if type(row) is dict else row for row in reply]
                 reply, missing = access.check_reply(action, reply, self.grants)
             except ValueError:
                 return dict(status='refused', message='无法核实返回内容的会话归属')
@@ -298,6 +318,65 @@ class Broker:
         except Exception:
             return False
 
+    def _members(self, session, ctx, guard, q='', source='name'):
+        """Match before result truncation. Never accept a model-supplied quote or @ ID."""
+        if not guard():
+            return None
+        def checked(*uids):
+            session.qq_checked.update(uids)
+            if session.qq_clarify:
+                # Somebody else was not found. Keep her own note about that beside the receipts.
+                session.other_results = True
+            session.qq_clarify = ''
+        if getattr(session, 'qq_tie', False):
+            return dict(status='refused', message=session.qq_clarify), '需要问清对象'
+        try:
+            if source == 'quote':
+                mid = getattr(session, 'qq_quote', '')
+                if not mid:
+                    raise ValueError()
+                info = self._call(session.wire, 'get_msg', ctx, dict(message_id=int(mid)), guard)
+                uid = moderation.message_author(info, ctx.room, mid, ctx.bot)
+                if not guard() or self.lab.app.timeline.withdrawn(ctx.room, None, mid):
+                    raise ValueError()
+                ctx.message_ids.extra.add(mid)
+                session.qq_names[uid] = moderation.member_name(info.get('sender', {}), uid)
+                checked(uid)
+                return dict(status='ok', user_id=uid, message_id=mid), '已核对引用'
+            if source == 'at':
+                matches = getattr(session, 'qq_mentions', set())
+                if len(matches) > 1:
+                    checked(*matches)
+                    return dict(status='ok', user_ids=sorted(matches)), '已核对多位成员'
+            elif source == 'name' and type(q) is str and q.strip():
+                term = q.strip().casefold()
+                rows = self._call(session.wire, 'get_group_member_list', ctx,
+                                  dict(group_id=int(ctx.room), no_cache=True), guard)
+                if type(rows) is not list or not guard():
+                    raise ValueError()
+                exact, partial = set(), set()
+                for row in rows:
+                    if type(row) is not dict or str(row.get('group_id', ctx.room)) != ctx.room:
+                        raise ValueError()
+                    values = [str(row.get(k) or '').strip().casefold() for k in ('nickname', 'card', 'name')]
+                    if any(term in value for value in values):
+                        uid = str(qq_scope.number(row.get('user_id')))
+                        (exact if term in values else partial).add(uid)
+                        session.qq_names[uid] = moderation.member_name(row, uid)
+                matches = exact or partial
+            else:
+                raise ValueError()
+        except (ValueError, OSError, RuntimeError, KeyError):
+            session.qq_clarify = '没能核实本群的对象，请对方重新 @ 或引用。'
+            return dict(status='refused', message=session.qq_clarify), '无法核实'
+        if len(matches) == 1:
+            checked(*matches)
+            return dict(status='ok', user_id=next(iter(matches))), '已核对成员'
+        session.qq_tie = bool(matches)
+        session.qq_clarify = ('有好几个人符合，请问清楚具体是哪位，让对方单独 @ 一下。' if matches
+                              else '没找到这个人，请对方直接 @ 一下。')
+        return dict(status='refused', message=session.qq_clarify), '需要问清对象'
+
     def attach(self, session, origin, epoch):
         """把 qq_action 注册进本轮工具箱。origin、epoch 为兼容旧调用保留，不再使用。"""
         if (not getattr(session, 'mid', '') or not getattr(session, 'wire', None)
@@ -311,18 +390,39 @@ class Broker:
         ctx = policy.Context(kind='group' if room else 'private', room=room or '', peer=uid, message=mid,
                              message_ids=_Known(getattr(app, 'timeline', None), room, uid),
                              bot=app.bot, owner=str(getattr(app, 'july', '') or ''))
-        guard = lambda: self._alive(session, wire, generation, room, uid, mid)
+        # collect() restores session.guard for later rechecks. A blocked tool
+        # must still observe its original deadline when the wire becomes free.
+        turn_guard = session.guard
+        session.qq_alive = lambda: self._alive(session, wire, generation, room, uid, mid)
+        guard = lambda: turn_guard() and session.qq_alive()
+
+        if room:
+            session.qq_names, session.qq_checked = {}, set()
+            session.qq_clarify = getattr(session, 'qq_clarify', '')
+            def members(q='', source='name'):
+                return self._members(session, ctx, guard, q, source)
+            session.register('members', '核对本群对象',
+                             '昵称或群名片填 q；本条消息里的 @ 用 source="at"，引用用 source="quote"。'
+                             '单人返回 user_id，引用还返回 message_id。多个 @ 返回 user_ids，逐个操作。重名先问清楚。', members)
 
         def action_call(action, params=None):
             if not guard():
                 return None
+            # One missing name must not hold back a person who was already identified.
+            known = (action == 'set_group_ban' and type(params) is dict and not getattr(session, 'qq_tie', False)
+                     and str(params.get('user_id')) in getattr(session, 'qq_checked', ()))
+            if getattr(session, 'qq_clarify', '') and policy.is_write(action) and not known:
+                return dict(status='refused', message=session.qq_clarify,
+                            retryable=action in policy.MODERATION), '需要问清对象'
             result = self.execute(action, params, ctx, guard=guard, _session=session,
                                   external_read=bool(getattr(session, 'external_read', False)))
+            if action in policy.MODERATION and result['status'] == 'refused':
+                result['retryable'] = True  # No write reached the wire.
             if 'web_search' in session.tools and hasattr(session,'personal_names'):
                 session.remember_names(result.get('data'))
             # 执行后不再因连接变化而丢弃结果：结果未知也要如实告诉她。会话被打断时由回合循环自己丢弃。
             summary = {'ok': '已执行', 'needs_grant': f'等待{owner_info.name}授权', 'sealed': '永不开放',
-                       'unknown': '回执未确认', 'delegated': '转群管流程'}.get(result['status'], '未执行')
+                       'unknown': '回执未确认'}.get(result['status'], '未执行')
             return result, summary
         session.register('qq_action', '使用 QQ 能力', _GUIDE, action_call)
 

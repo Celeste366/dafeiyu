@@ -405,7 +405,7 @@ async function actions() {
   await step('the keyboard keeps its place', 'settings/groups', async () => {
     const less = page.locator('[data-do="step"][data-arg="settings.moderation.muteMaxMinutes"]').first();
     await less.focus();
-    for (const minutes of [4, 3]) {
+    for (const minutes of [9, 8]) {
       await page.keyboard.press('Space');
       assert.deepEqual((await one())[1].patch, {moderation: {muteMaxMinutes: minutes}});
       assert.equal(await page.evaluate(() => document.activeElement.dataset.arg), 'settings.moderation.muteMaxMinutes');

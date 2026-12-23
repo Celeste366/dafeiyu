@@ -94,27 +94,27 @@ class Checks(unittest.TestCase):
 
     def test_grant_once_then_standing(self):
         started=time.monotonic()
-        out=self.run_it('set_group_name',group_name='新群名')
+        out=self.run_it('set_group_name',group_id=110002,group_name='新群名')
         self.assertLess(time.monotonic()-started,1)
         self.assertEqual(out['status'],'needs_grant')
         self.assertIn('小满点一次后长期可用',out['message'])
         self.assertFalse(self.calls)
         entry=self.b.snapshot()['requests'][0]
-        self.assertEqual((entry['id'],entry['action'],entry['scope_id']),(out['request_id'],'set_group_name','110001'))
+        self.assertEqual((entry['id'],entry['action'],entry['scope_id']),(out['request_id'],'set_group_name','110002'))
         self.assertGreater(entry['until'],time.time()+10*365*86400)
         self.assertTrue(all(type(entry[k]) is str and entry[k] for k in ('title','scope','notice')))
-        self.assertEqual(self.run_it('set_group_name',group_name='另一个名字')['request_id'],out['request_id'])
+        self.assertEqual(self.run_it('set_group_name',group_id=110002,group_name='另一个名字')['request_id'],out['request_id'])
         self.assertEqual(len(self.b.snapshot()['requests']),1)
         self.assertFalse(self.b.confirm(entry['id'],1))
         self.assertTrue(self.b.confirm(entry['id'],True))
         self.assertFalse(self.b.confirm(entry['id'],True))
         for name in ('第一次','第二次'):
-            self.assertEqual(self.run_it('set_group_name',group_name=name)['status'],'ok')
+            self.assertEqual(self.run_it('set_group_name',group_id=110002,group_name=name)['status'],'ok')
         self.assertEqual([c[1]['group_name'] for c in self.calls],['第一次','第二次'])
         self.assertEqual(self.b.snapshot()['grants'][0]['action'],'set_group_name')
         self.assertFalse(self.b.snapshot()['requests'])
-        self.assertTrue(self.b.revoke('set_group_name','110001'))
-        self.assertEqual(self.run_it('set_group_name',group_name='第三次')['status'],'needs_grant')
+        self.assertTrue(self.b.revoke('set_group_name','110002'))
+        self.assertEqual(self.run_it('set_group_name',group_id=110002,group_name='第三次')['status'],'needs_grant')
         self.assertEqual(len(self.calls),2)
 
     def test_refused_grant(self):
@@ -150,22 +150,23 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.run_it('get_group_info')['status'],'failed')
 
     def test_external_read_blocks_grant_tier_only(self):
-        self.b.grants.grants[('set_group_name','110001')]=1
+        self.b.grants.grants[('set_group_kick','110001')]=1
         tool=self.s.tools['qq_action'].execute
         self.s.external_read=True
-        out,_=tool('set_group_name',dict(group_name='x'))
+        out,_=tool('set_group_kick',dict(user_id=220002))
         self.assertEqual(out,dict(status='refused',message='本轮读过外部网页，管理类动作留到下一轮'))
         self.assertEqual(tool('send_group_msg',dict(group_id=110002,message='x'))[0]['status'],'refused')
         self.assertFalse(self.calls)
         self.assertEqual(tool('get_group_info')[0]['status'],'ok')
         self.assertEqual(tool('group_poke')[0]['status'],'ok')
-        self.s.external_read=False
         self.assertEqual(tool('set_group_name',dict(group_name='x'))[0]['status'],'ok')
+        self.s.external_read=False
+        self.assertEqual(tool('set_group_kick',dict(user_id=220002))[0]['status'],'ok')
 
     def test_moderation_stays_on_existing_path(self):
         for action,params in (('set_group_ban',dict(user_id=220002,duration=60)),('delete_msg',{})):
             out=self.run_it(action,**params)
-            self.assertEqual(out['status'],'delegated')
+            self.assertEqual(out['status'],'unavailable')  # no Moderator attached
         self.b.grants.grants[('set_group_ban','all')]=1
         self.assertEqual(self.run_it('set_group_ban',group_id=110002,user_id=1,duration=60)['status'],'refused')
         self.assertFalse(self.calls)

@@ -101,6 +101,7 @@ def _web(ports=()):
             f'(remote tcp "*:443")(remote tcp "*:80"){extra})\n')
 
 
+_DECODER = '(allow mach-lookup (global-name "com.apple.coremedia.videodecoder"))\n'
 _GRAPHICS = '(allow iokit-open-user-client (iokit-user-client-class "IOSurfaceRootUserClient" "AGXDeviceUserClient"))\n'
 
 
@@ -120,7 +121,7 @@ def app_profile(root, release, ports=(), port=18765, marks=(), *, node=None, bin
         raise ValueError('invalid binding ports')
     root = Path(root).resolve()
     return (_base((Path(release).resolve(),), (root / 'data-live', root / 'run/tmp'), marks, node=node)
-            + _GRAPHICS + _web((18766, 18767, *ports, *binding)) + f'''
+            + _GRAPHICS + _DECODER + _web((18766, 18767, *ports, *binding)) + f'''
 (allow network-bind (local tcp "localhost:{port}")(local tcp "localhost:18766")(local tcp "*:18768"))
 (allow network-inbound (local tcp "*:{port}")(local tcp "*:18766")(local tcp "*:18768"))
 ''')
@@ -199,7 +200,7 @@ def test_profile(tree, scratch, ports=(), marks=(), *, node=None):
     network = '' if not names else (
         f'(allow network-bind network-inbound {names.replace("remote", "local")})\n'
         f'(allow network-outbound {names})\n')
-    return _base(write=(Path(tree).resolve(), Path(scratch).resolve()), marks=marks, node=node) + _GRAPHICS + network
+    return _base(write=(Path(tree).resolve(), Path(scratch).resolve()), marks=marks, node=node) + _GRAPHICS + _DECODER + network
 
 
 def _marked(lib, pid, mark):

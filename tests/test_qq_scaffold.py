@@ -27,10 +27,10 @@ class Contracts(unittest.TestCase):
                   'request_decrypt_key','.handle_quick_operation','set_restart'):
             self.assertEqual(q.describe(a)['mode'],'sealed' if a in sdk.ACTIONS else 'unavailable',a)
             self.assertFalse(any(f['editable'] for f in q.template(a)['fields']))
-        for a in ('set_group_admin','set_group_kick','reply_qzone_public_feed','set_group_whole_ban',
-                  'set_friend_add_request','set_qzone_ban','delete_group_file','set_group_name'):
+        for a in ('set_group_admin','set_group_kick','delete_group_file'):
             self.assertEqual(q.describe(a)['mode'],'grant' if a in sdk.ACTIONS else 'unavailable',a)
-        for a in ('send_group_msg','send_private_msg','group_poke','friend_poke','set_group_ban','delete_msg',
+        for a in ('reply_qzone_public_feed','set_group_whole_ban','set_friend_add_request','set_qzone_ban',
+                  'set_group_name','send_group_msg','send_private_msg','group_poke','friend_poke','set_group_ban','delete_msg',
                   'send_like','download_file','get_file','get_private_file_url','get_friend_msg_history','get_group_member_list'):
             self.assertEqual(q.describe(a)['mode'],'free' if a in sdk.ACTIONS else 'unavailable',a)
         self.assertEqual(q.describe('not_in_sdk')['mode'],'unavailable')
@@ -49,7 +49,7 @@ class Contracts(unittest.TestCase):
         # 管理类动作的对象必须明确填写。
         fields={f['name']:f for f in q.template('set_group_kick')['fields']}
         self.assertEqual((fields['user_id']['binding'],fields['user_id']['required']),('',True))
-        self.assertEqual(q.template('set_group_ban')['dependency'],'群管流程')
+        self.assertEqual(q.template('set_group_ban')['dependency'],'当前群 · 群管理开关和限额')
         self.assertEqual(q.template('send_group_msg')['dependency'],'当前会话')
         self.assertEqual(q.template('set_group_kick')['dependency'],'授权一次')
         self.assertEqual(q.template('get_group_member_list')['dependency'],'直接可用')

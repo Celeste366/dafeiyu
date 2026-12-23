@@ -11,7 +11,7 @@ from . import mate_text, turns
 _URL = re.compile(r'''(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>"'“”‘’「」《》【】（）。，！？、；…]+''', re.I)
 _REFERENCE = re.compile(rf'{_URL.pattern}|(?:回 *)?#\d+', re.I)
 _CODE = re.compile(r'(?<![a-zA-Z0-9_])p\d+(?![a-zA-Z0-9_])')
-_IMAGE = re.compile(r'\[图[a-zA-Z]\]')
+_IMAGE = re.compile(r'\[图[a-zA-Z]\]|\[视频：(?:图[A-D]){1,3}\]')
 _SPEAKER = re.compile(r'^(?:大肥鱼|你)\s*[:：]\s*')
 _AT = re.compile(r'^[@＠][^\s，,、。：:！？!?；;【】「」《》]+[\s，,、。：:]*')
 _EMOJI = '\u2190-\u2bff\ufe0f\U0001f000-\U0001faff'

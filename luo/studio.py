@@ -123,7 +123,7 @@ def validate_settings(current,patch):
     limits=patch.get('moderation',{})
     check(type(limits) is dict and limits.keys()<=moderation.DEFAULTS.keys())
     s['moderation']={**moderation.DEFAULTS,**current.get('moderation',{}),**limits}
-    for key,cap in moderation.DEFAULTS.items():
+    for key,cap in moderation.MAXIMUM.items():
         number(s['moderation'][key],1,cap)
     check(re.fullmatch(r'[\w·-]{1,12}',string(s['name'],12)),'昵称应为 1 到 12 个汉字、字母或数字')
     check(s['name']=='大肥鱼','正式版昵称固定为大肥鱼')
@@ -359,6 +359,7 @@ class Studio:
         if isinstance(saved,dict) and voice.is_stock_relationship(saved.get('relationship')):
             saved.pop('relationship')
         self.settings=validate_settings(DEFAULTS,saved)
+        self.settings['moderation'].update(moderation.load_counts(self.home,self._preferences))
         self.settings['voiceLines']=voice_lines.seed(self.home)
         self.meter=_conn(self.home/'meter.sqlite')
         self.meter.isolation_level=None
@@ -1100,18 +1101,26 @@ class Studio:
         if save_seed:check(not seed_path.is_symlink(),'说法样本路径无效')
         if save_prefs:
             check(not self.config.is_symlink(),'偏好设置路径无效')
-            data=raw({k:v for k,v in s.items() if k!='voiceLines'
-                      and not (k=='relationship' and v==voice.RELATIONSHIP)})
+            prefs={k:v for k,v in s.items() if k!='voiceLines'
+                   and not (k=='relationship' and v==voice.RELATIONSHIP)}
+            prefs['moderation']={k:min(v,moderation.DEFAULTS[k]) for k,v in s['moderation'].items()}
+            data=raw(prefs)
             atomic(self.config,data)
-        if save_seed:
-            try:
+        counts_saved=False
+        try:
+            if save_prefs:
+                moderation.save_counts(self.home,data,s['moderation'])
+                counts_saved=True
+            if save_seed:
                 emoji_library._write(seed_path,raw(dict(v=1,lines=s['voiceLines'])))
-            except (OSError,ValueError):
-                # Restore the last accepted preferences without reopening a replaced path.
-                if save_prefs:
-                    if self._preferences is None:self.config.unlink()
-                    else:atomic(self.config,self._preferences)
-                raise Problem('无法保存说法样本，请检查数据目录权限',500) from None
+        except (OSError,ValueError):
+            # Restore the last accepted preferences without reopening a replaced path.
+            if save_prefs:
+                if self._preferences is None:self.config.unlink()
+                else:atomic(self.config,self._preferences)
+                if counts_saved:moderation.save_counts(self.home,self._preferences,self.settings['moderation'])
+            raise Problem('无法保存设置，请检查数据目录权限',500) from None
+        if save_seed:
             # A turn still using the previous dict cannot repopulate this one.
             self._voice_lines_cache={}
         if save_prefs:self._preferences=data
@@ -1438,6 +1447,7 @@ class Studio:
             check(type(paused) is bool)
             check(self.live and not self.halt.is_set(),'表情功能暂不可用',409)
             self._save_manual(mediaPaused=paused)
+            if paused and getattr(self,'timeline',None):self.timeline.films.drop()
         elif route=='online-override':
             hours=p.get('hours')
             check((type(hours) is int and hours in (0,1,3)) or hours=='next')

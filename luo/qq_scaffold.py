@@ -55,6 +55,8 @@ def template(action):
         name = raw.rstrip('?')
         needed = not raw.endswith('?')
         default = '$group' if name == 'group_id' and usable else _DEFAULTS.get(name, '') if fills and needed else ''
+        if name == policy.MODERATION_TARGET.get(action):
+            default = ''
         if action == 'set_group_card' and name == 'user_id':
             default = '$self'
         if fills and policy.FREE_WRITES.get(action) == 'person' and name in ('uin', 'target_uin'):
@@ -65,9 +67,11 @@ def template(action):
     if not known:
         dependency = '服务不支持'
     elif action in policy.MODERATION:
-        dependency = '群管流程'
-    elif policy.FREE_WRITES.get(action) == 'own':
+        dependency = '当前群 · 群管理开关和限额'
+    elif policy.FREE_WRITES.get(action) in ('own', 'account'):
         dependency = '本账号'
+    elif policy.FREE_WRITES.get(action) == 'group':
+        dependency = '当前群'
     elif action in policy.FREE_WRITES or action in policy.PRIVATE_READS:
         dependency = '当前会话'
     else:

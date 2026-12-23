@@ -1,4 +1,4 @@
-"""Room-bound, short moderation actions. No generic tool, chat sender or retry loop."""
+"""Room-bound moderation. Automatic suggestions and synchronous QQ calls share one journal."""
 import hashlib
 import hmac
 import json
@@ -15,6 +15,7 @@ from . import bridge, emoji_library, onebot, turns
 
 _CAP = dict(seconds=600, per_user=2, global_hour=5)
 DEFAULTS = dict(muteMaxMinutes=_CAP['seconds']//60, perPersonDaily=_CAP['per_user'], perHour=_CAP['global_hour'])
+MAXIMUM = dict(DEFAULTS, perPersonDaily=20, perHour=60)
 _ACTIONS = ('mute','release','recall')
 _CONTROLS = dict(mute='moderateMute',recall='moderateRecall',release='moderateRelease')
 _ROLES = ('owner','admin','member')
@@ -40,8 +41,57 @@ def _check(value):
         raise ValueError('群管条件未满足')
 
 
+def load_counts(home,preferences):
+    """The previous release rejects unknown keys and larger counts at startup."""
+    if preferences is None:return {}
+    try:
+        doc=emoji_library._load(home/'moderation-limits.json')
+        if doc['preferences']!=hashlib.sha256(preferences).hexdigest():return {}
+        counts=doc['counts']
+        if (type(counts) is dict and counts.keys()<={'perPersonDaily','perHour'}
+                and all(type(v) is int and DEFAULTS[k]<v<=MAXIMUM[k] for k,v in counts.items())):
+            return counts
+    except (OSError,ValueError,TypeError,KeyError,RecursionError):
+        pass
+    return {}
+
+
+def save_counts(home,preferences,limits):
+    path=home/'moderation-limits.json'
+    counts={k:v for k,v in limits.items() if v>DEFAULTS[k]}
+    if not counts and not os.path.lexists(path):return
+    doc=dict(preferences=hashlib.sha256(preferences or b'').hexdigest(),counts=counts)
+    emoji_library._write(path,json.dumps(doc).encode())
+
+
+class _Refused(ValueError):
+    pass
+
+
+def message_author(info, room, mid, bot):
+    """Trust only the sender of the exact message returned by QQ for this group."""
+    if (type(info) is dict and str(info.get('group_id')) == room
+            and str(info.get('message_id')) == str(mid) and info.get('message_type', 'group') == 'group'
+            and str(info.get('self_id', bot)) == bot):
+        sender = info.get('sender', {})
+        if type(sender) is dict:
+            uid = str(sender.get('user_id', info.get('user_id', '')))
+            if str(info.get('user_id', uid)) == uid and re.fullmatch('[1-9][0-9]{0,19}', uid):
+                return uid
+    raise _Refused('这条消息不属于当前群聊。')
+
+
 def _id(value):
     return bridge._account(value)
+
+
+def member_name(row,uid):
+    for key in ('card','nickname','name'):
+        name=row.get(key)
+        if (type(name) is str and name.strip() and name.isprintable() and name.strip()!=str(uid)
+                and not re.search(r'[<>]|(?:\d[ -]?){5}|://',name)):
+            return name.strip()[:48]
+    return ''
 
 
 def _until(row):
@@ -95,6 +145,9 @@ class Moderator:
         self._file=Path(app.home)/'moderation-ledger.json'
         self._q=queue.Queue(16)
         self._lock=threading.RLock()
+        # The wire has one admin slot. Never hold the state lock while waiting
+        # for QQ: its receiver must be able to deliver a notice before the ack.
+        self._serial=threading.Lock()
         self._epoch=dict.fromkeys(self.rooms,0)
         self._since=dict.fromkeys(self.rooms,_now())
         self._roles={}
@@ -180,20 +233,22 @@ class Moderator:
         except Exception:
             return False
 
-    def _job(self,room,uid,action,ts,source,reason,**kw):
+    def _job(self,room,uid,action,ts,source,reason,*,call=None,**kw):
         wire=self.app.transport
         return Obj(room=room,uid=uid,wire=wire,generation=wire.generation,epoch=self._epoch[room],
-                   action=action,ts=ts,source=source,reason=reason,queued=time.monotonic(),**kw)
+                   action=action,ts=ts,source=source,reason=reason,queued=time.monotonic(),
+                   call=call,direct=call is not None,submitted=False,
+                   own_recall=call is not None and action=='recall' and uid==self.bot,**kw)
 
     def _control(self,action):
         return getattr(self.app,'controls',{}).get(_CONTROLS[action],True) is True
 
     def _effective_limits(self):
-        # Preferences may only tighten the separately authorised policy.
+        # The v1 policy's factory counts are retained for rollback, not as workbench caps.
         prefs=getattr(self.app,'settings',{}).get('moderation',DEFAULTS)
         return dict(seconds=min(self._limits['seconds'],prefs['muteMaxMinutes']*60),
-                    per_user=min(self._limits['per_user'],prefs['perPersonDaily']),
-                    global_hour=min(self._limits['global_hour'],prefs['perHour']))
+                    per_user=min(MAXIMUM['perPersonDaily'],prefs['perPersonDaily']),
+                    global_hour=min(MAXIMUM['perHour'],prefs['perHour']))
 
     def _guard(self,j):
         if not self._base(j.room):return False
@@ -203,10 +258,13 @@ class Moderator:
                 return False
             if (not self._enabled or not self._intact() or j.epoch!=self._epoch[j.room] or
                     j.wire is not self.app.transport or j.generation!=j.wire.generation or
-                    (not manual and j.ts<self._since[j.room]) or not 0<=_now()-j.ts<=30 or
-                    time.monotonic()-j.queued>30 or j.uid in self._protected):
+                    (not manual and not j.direct and j.ts<self._since[j.room]) or not 0<=_now()-j.ts<=30 or
+                    time.monotonic()-j.queued>30 or
+                    j.uid in self._protected and not j.own_recall):
                 return False
             key=j.room,j.uid
+            if j.action=='release' and j.direct:
+                return self._rev.get(key,0)==j.rev
             if j.action=='release':
                 return self._ours(self._owned.get(key),j.token)
             return j.action!='mute' or self._rev.get(key,0)==j.rev
@@ -289,7 +347,8 @@ class Moderator:
         if not self._base(room):return False
         with self._lock:
             o=next((o for (r,_),o in self._owned.items() if r==room and o.id==token),None)
-            if not self._ours(o,token) or not self._capacity():return False
+            if (not self._ours(o,token) or o.requested and reason!='工作台请求'
+                    or not self._capacity()):return False
             job=self._job(room,o.uid,'release',_now(),self._hash(room,'release',token),reason,token=token)
         return self._offer(job)
 
@@ -302,10 +361,7 @@ class Moderator:
             name=self.app.directory.roster[room]['members'][uid]['name']
         except (AttributeError,KeyError,TypeError):
             return ''
-        if (type(name) is not str or not name.isprintable() or
-                re.search(r'[<>]|(?:\d[ -]?){5}|://',name)):
-            return ''
-        return name.strip()[:48]
+        return member_name(dict(name=name),uid)
 
     def status(self,room):
         _check(room in self.rooms)
@@ -327,9 +383,22 @@ class Moderator:
             return dict(enabled=bool(valid and self._enabled),available=available,role=role,
                         active=active,recent=recent,limits=self._effective_limits())
 
-    def _member(self,room,uid,wire,guard):
+    def _member(self,room,uid,wire,guard,call=None):
         _check(guard())
-        data=wire.moderation('get_group_member_info',dict(group_id=int(room),user_id=int(uid),no_cache=True),guard)
+        try:
+            data=wire.moderation('get_group_member_info',dict(group_id=int(room),user_id=int(uid),no_cache=True),guard)
+        except TimeoutError:
+            raise
+        except OSError:
+            # OneBot signals a negative reply with OSError. Only a verified
+            # roster can distinguish a departure from other lookup failures.
+            if call and guard():
+                rows=call(wire,'get_group_member_list',dict(group_id=int(room),no_cache=True),guard)
+                if (type(rows) is list and guard() and all(type(r) is dict
+                        and str(r.get('group_id',room))==room and _id(r.get('user_id'))!=uid for r in rows)):
+                    raise _Refused('这个人已经不在群里了。')
+            raise
+        if data is None or data=={}:raise _Refused('这个人已经不在群里了。')
         _check(type(data) is dict and str(data.get('group_id'))==room and str(data.get('user_id'))==uid
                and data.get('role') in _ROLES and guard())
         return data
@@ -360,7 +429,7 @@ class Moderator:
             until=_until(row) if matches else 0
         _check(until is not None)
         if j.action=='mute':
-            _check(until<=_now())
+            if until>_now():raise _Refused('这个人已经被禁言了。')
         else:
             with self._lock:
                 o=self._owned.get((j.room,j.uid))
@@ -371,21 +440,27 @@ class Moderator:
 
     def _capacity(self):
         now=_now()
-        return sum(now-r['at']<3600 and r['status']!='blocked' for r in self._records)<self._effective_limits()['global_hour']
+        own=self._hash('target',self.bot)
+        return sum(now-r['at']<3600 and r['status']!='blocked' and r['target']!=own
+                   for r in self._records)<self._effective_limits()['global_hour']
 
     def _budget(self,j):
+        if j.own_recall:return 0
         now=_now()
         used=[r for r in self._records if r['status']!='blocked']
-        _check(self._capacity())
+        if not self._capacity():raise _Refused('已达到每小时操作上限。')
         recent=sum(r['target']==self._hash('target',j.uid) and r['action']!='release'
                    and now-r['at']<86400 for r in used)
         limits=self._effective_limits()
-        if j.action!='release':_check(recent<limits['per_user'])
+        if j.action!='release' and recent>=limits['per_user']:
+            raise _Refused('已达到对这个人每天的操作上限。')
+        if j.action=='mute' and j.direct:
+            return min(limits['seconds'],j.duration)
         return min(limits['seconds'],300 if recent else 120) if j.action=='mute' else 0
 
     def _reserve(self,j):
         with self._lock:
-            _check(not any(r['source']==j.source for r in self._records))
+            _check(not any(r['source']==j.source and r['status']!='blocked' for r in self._records))
             seconds=self._budget(j)
             rec=dict(id=secrets.token_hex(16),at=_now(),action=j.action,status='unknown',reason=j.reason,
                      seconds=seconds,source=j.source,target=self._hash('target',j.uid),group=self._hash('room',j.room))
@@ -394,46 +469,150 @@ class Moderator:
             if j.action=='mute':
                 self._owned[j.room,j.uid]=Obj(id=rec['id'],uid=j.uid,at=rec['at'],until=rec['at']+seconds,
                     seconds=seconds,wire=j.wire,generation=j.generation,proof=False,committed=False,sent=False,
-                    overridden=False,check_at=rec['at']+60)
+                    requested=j.direct,overridden=False,check_at=rec['at']+60)
             return rec
 
+    def execute(self,action,params,ctx,guard,call,names=None,sent=None):
+        """Synchronous qq_action. A reservation survives an uncertain write and restart."""
+        room=ctx.room
+        if action not in ('set_group_ban','delete_msg') or room not in self.rooms:
+            return dict(status='refused',message='只能在当前群操作。')
+        uid=str(params.get('user_id','')) if action=='set_group_ban' else ''
+        name=''
+        job=None
+        def mark(on):
+            # The caller may stop waiting before the acknowledgement arrives.
+            if sent:sent(receipt('unknown','回执未确认，结果未知，不重试。')['message'] if on else '')
+        def receipt(status,message,**extra):
+            label=(job and job.name) or name or (names or {}).get(uid) or self._display_name(room,uid) or '对方'
+            return dict(status=status,message=f'{label}：{message}',**extra)
+        duration=params.get('duration',_CAP['seconds'])
+        if type(duration) is not int or duration<0:
+            return receipt('refused','禁言时长要填非负整数秒。')
+        kind='recall' if action=='delete_msg' else 'mute' if duration else 'release'
+        mid=str(params.get('message_id',''))
+        with self._serial:
+            if not self._enabled or not self._control(kind):
+                return receipt('refused','群管理或这项操作已关闭。')
+            if not self._base(room) or not guard():
+                return receipt('refused','当前群管理不可用。')
+            wire=self.app.transport
+            gen,epoch=wire.generation,self._epoch[room]
+            def current():
+                return (guard() and wire is self.app.transport and wire.generation==gen
+                        and epoch==self._epoch[room] and self._base(room) and self._control(kind))
+            try:
+                if kind=='recall':
+                    if not re.fullmatch(r'-?[1-9][0-9]{0,18}',mid):
+                        raise _Refused('这条消息不属于当前群聊。')
+                    source=self._hash(room,'message',mid)
+                else:
+                    uid=_id(params.get('user_id'))
+                    source=self._hash(room,'qq',ctx.message,kind,uid)
+                # Check before get_msg: an unacknowledged recall can already
+                # have removed the message. An earlier mute is a different act.
+                with self._lock:
+                    sources={source}
+                    if kind=='recall':
+                        # Earlier versions could reserve either key. The event
+                        # that led to the alternative key may have aged out.
+                        alternate=self._hash(room,'qq-recall',mid)
+                        sources.add(alternate)
+                        if any(r['source']==source and r['action']!='recall' for r in self._records):
+                            source=alternate
+                    previous=next((r for r in self._records if r['source'] in sources
+                                   and r['action']==kind and r['status']!='blocked'),None)
+                    if previous:
+                        if previous['status']=='unknown':
+                            return receipt('unknown','回执未确认，结果未知，不重试。')
+                        return receipt('duplicate','这次请求已经处理过了。')
+                if kind=='recall':
+                    info=call(wire,'get_msg',dict(message_id=int(mid)),current)
+                    uid=message_author(info,room,mid,self.bot)
+                    if uid!=self.bot and not ctx.knows(mid):
+                        raise _Refused('这条消息不属于当前群聊。')
+                    name=member_name(info.get('sender',{}),uid)
+                if uid in self._protected and not (kind=='recall' and uid==self.bot):
+                    raise _Refused('这个人在保护名单里。')
+                with self._lock:
+                    job=self._job(room,uid,kind,_now(),source,'群聊请求',mid=mid,call=call,
+                                  current=current,duration=duration,name='',mark=mark,rev=self._rev.get((room,uid),0))
+                rec=self._process(job)
+                if not rec:raise _Refused('会话或群管理设置已变化。')
+                seconds=rec['seconds']
+                message={'mute':f'已禁言 {seconds} 秒。','release':'已解除禁言。','recall':'已撤回消息。'}[kind]
+                return receipt('ok',message,data={} if kind=='recall' else dict(duration=seconds))
+            except _Refused as exc:
+                return receipt('refused',str(exc))
+            except Exception:
+                if job and job.submitted:
+                    # An unconfirmed release must not trigger another automatic
+                    # or workbench release of the same mute.
+                    if kind=='release':
+                        with self._lock:
+                            owned=self._owned.get((room,job.uid))
+                            if owned:owned.overridden=True
+                    return receipt('unknown','回执未确认，结果未知，不重试。')
+                return receipt('refused','未能核实群管理条件。')
+
     def _process(self,j):
-        guard=lambda:self._guard(j)
+        direct=j.direct
+        guard=lambda:(not direct or j.current()) and self._guard(j)
         _check(guard())
         with self._lock:
             self._budget(j)
             if j.action=='mute':
                 previous=self._owned.get((j.room,j.uid))
-                _check(not previous or previous.until<=_now())
-        _check(self._bot_role(j.room,j.wire,guard) in ('owner','admin'))
-        target=self._member(j.room,j.uid,j.wire,guard)
-        _check(target['role']=='member')
-        if j.action=='recall':
-            _check(j.wire.verify_recall(j.room,j.uid,j.mid,j.ts,j.text,guard) is True)
-        else:
-            self._check_mute(j,target,guard)
+                if not direct and previous and previous.until>_now():raise _Refused('这个人已经被禁言了。')
+        if not j.own_recall:
+            role=self._bot_role(j.room,j.wire,guard)
+            if role=='unknown':raise _Refused('未能核实我在这个群的权限。')
+            if role not in ('owner','admin'):raise _Refused('我不是这个群的管理员。')
+            target=self._member(j.room,j.uid,j.wire,guard,j.call)
+            if direct:j.name=member_name(target,j.uid)
+            if target['role']!='member':raise _Refused('对方是群主或管理员。')
+            if j.action=='recall':
+                if not direct:_check(j.wire.verify_recall(j.room,j.uid,j.mid,j.ts,j.text,guard) is True)
+            elif not direct:
+                self._check_mute(j,target,guard)
         if j.action=='release' and j.reason=='心情冷却':
             _check(self._cooled(j.room,j.uid,j.token))
         _check(guard())
         rec=self._reserve(j)
-        if not guard():
+        try:
+            _check(guard())
+            j.submitted=True
+            if direct:j.mark(True)
+            if j.action=='recall':
+                if direct:j.call(j.wire,'delete_msg',dict(message_id=int(j.mid)),guard)
+                else:_check(j.wire.recall(j.room,j.uid,j.mid,j.ts,j.text,guard) is True)
+            else:
+                if j.action=='mute':
+                    with self._lock:self._owned[j.room,j.uid].sent=True
+                params=dict(group_id=int(j.room),user_id=int(j.uid),duration=rec['seconds'])
+                # Success data can be null. Uncertain writes raise OSError or TimeoutError.
+                j.wire.moderation('set_group_ban',params,guard)
+        except ValueError:
+            if not direct and j.submitted:raise
+            # OneBot refused before sending, so no quota or ownership was used.
+            j.submitted=False
+            if direct:j.mark(False)
             with self._lock:
                 rec['status']='blocked'
+                if direct and j.action=='mute':
+                    if previous and self._rev.get((j.room,j.uid),0)==j.rev:
+                        self._owned[j.room,j.uid]=previous
+                    else:
+                        self._owned.pop((j.room,j.uid),None)
                 self._save()
+            if direct:raise _Refused('会话已变化或连接正忙，没有发出。')
             return
-        if j.action=='recall':
-            _check(j.wire.recall(j.room,j.uid,j.mid,j.ts,j.text,guard) is True)
-        else:
-            if j.action=='mute':
-                with self._lock:self._owned[j.room,j.uid].sent=True
-            params=dict(group_id=int(j.room),user_id=int(j.uid),duration=rec['seconds'])
-            # Adapter returns the success data (often null); all other outcomes raise.
-            j.wire.moderation('set_group_ban',params,guard)
         with self._lock:
             rec['status']='sent'
             if j.action=='mute':self._owned[j.room,j.uid].committed=True
             elif j.action=='release':self._owned.pop((j.room,j.uid),None)
             self._save()
+        return rec
 
     def _cooled(self,room,uid,token):
         state=self.app.moderation_state(room,uid)
@@ -464,7 +643,7 @@ class Moderator:
             for key,o in list(self._owned.items()):
                 if o.until<=_now():
                     self._owned.pop(key)
-                elif self._control('release') and self._ours(o,o.id) and o.check_at<=_now():
+                elif not o.requested and self._control('release') and self._ours(o,o.id) and o.check_at<=_now():
                     o.check_at=_now()+30
                     todo.append((key[0],o.uid,o.id))
         for r,uid,token in todo:
@@ -492,13 +671,14 @@ class Moderator:
         next_check=0
         while not self.app.halt.is_set():
             if time.monotonic()>=next_check:
-                try:self._maintenance()
+                try:
+                    with self._serial:self._maintenance()
                 except Exception:pass
                 next_check=time.monotonic()+5
             try:j=self._q.get(timeout=.25)
             except queue.Empty:continue
             try:
-                self._process(j)
+                with self._serial:self._process(j)
             except Exception:
                 try:self._blocked(j)
                 except Exception:pass

@@ -80,7 +80,7 @@ class General(unittest.TestCase):
                     self.assertTrue(self.f.qq.confirm(result['request_id'],True))
                     s=self.turn(room=s.room,uid=s.uid,mid=s.mid)
                     result=s.run([dict(op='qq_action',action=a,params=params)])[0]['result']
-                expected=('delegated' if a in policy.MODERATION else
+                expected=('unavailable' if a in policy.MODERATION else  # no Moderator in this fixture
                           'needs_grant' if a in policy.PRIVATE_READS else 'ok')
                 self.assertEqual(result['status'],expected)
         self.assertCountEqual(called,set(actions)-policy.MODERATION-policy.PRIVATE_READS)

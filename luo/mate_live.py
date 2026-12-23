@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from . import owner as owner_info
 from . import (attention, bili_card, cards, chat_style, curiosity, directory, extensions, live, localtime,
                mate, memory, model, names, person, public_feed, qq, qq_faces, qq_policy,
-               recall, rhythm, scene, stickers, tone, turns, voice)
+               recall, rhythm, scene, stickers, timeline as transcript, tone, turns, video, voice)
 from .engine import Config, initiative_level
 
 _CRISIS = re.compile(r'想去?死|不想再?活|活不下去|自杀|轻生|割腕|跳楼|吞药|吃药')
@@ -122,6 +122,7 @@ class _Batch:
     failed: bool = False
     reacted: bool = False
     held: bool = False
+    video_until: float = 0
 
 
 @dataclass
@@ -160,6 +161,7 @@ class _Turn:
     ask: object = None
     found: object = None
     trace: list = field(default_factory=list)
+    watching: dict = field(default_factory=dict)
 
     @property
     def look(self):
@@ -181,6 +183,8 @@ class MateLive:
         self.attention = attention.Attention(owner.rooms, rng=self.rng,
             zone=getattr(self.app,'settings',{}).get('timezone', localtime.DEFAULT))
         self.ready, self.tools = deque(), deque()
+        self.waiting = []
+        self.films = getattr(getattr(self.app,'timeline',None),'films',None)
         # A waiting chain excludes every other room, so there is only one
         # occupied outbox at a time. Incoming messages still take priority.
         self.outbox = self.current = None
@@ -202,6 +206,7 @@ class MateLive:
                 self.attention.looked(t.room,live._now(),'said' if b.answered else 'pass',
                                       look=b.look,seen=b.seen,answered=tuple(b.answered),held=b.held)
         self.ready.clear()
+        self.waiting.clear()
         self.tools.clear()
         self.outbox = None
         self.reader.close()
@@ -211,7 +216,7 @@ class MateLive:
         return wire, getattr(wire, 'generation', 0)
 
     def _items(self):
-        return [t for t in (self.current, self.outbox, *self.ready, *self.tools) if t]
+        return [t for t in (self.current, self.outbox, *self.ready, *self.tools, *self.waiting) if t]
 
     def cancel(self, room=None):
         """Called under Live._cv. Never touch the worker's SQLite handle here."""
@@ -219,6 +224,8 @@ class MateLive:
             if room is None or room == t.room:
                 t.cancel = 'revoked'
         for r in self.live.rooms if room is None else (room,):
+            if self.films:
+                self.films.drop(transcript.channel(r,None))
             self.attention.stop(r)
             self.seen.pop(r, None)
             for key in [k for k in self.called if k[0] == r]:
@@ -313,6 +320,12 @@ class MateLive:
 
     def pick(self):
         now = time.time()
+        for turn in self.waiting[:]:
+            if (time.monotonic() >= turn.batch.video_until
+                    or not video.waiting(self.films,transcript.channel(turn.room,None),turn.watching)
+                    or not self._guard(turn) or getattr(self.app,'manual',{}).get('mediaPaused')):
+                self.waiting.remove(turn)
+                self.ready.append(turn)
         if self.outbox:
             t = self.outbox
             if not t.cancel and now < t.due:
@@ -325,6 +338,9 @@ class MateLive:
                            and self.ready and not self.ready[0].found)
                 t = (self.tools if overdue or not self.ready else self.ready).popleft()
             else:
+                if self.waiting:
+                    until = min(t.batch.video_until for t in self.waiting)
+                    return None, max(0,min(.1,until-time.monotonic()))
                 deadline = self.attention.next_at()
                 wait = self.share_at - time.monotonic()
                 if wait <= 0:
@@ -397,6 +413,11 @@ class MateLive:
         self._trim(now)
         if blocked or self.live._blocked(job):
             return
+        if self.films and set(message['missing']).intersection(('video','short_video')):
+            epoch, connection = job.epoch, self.connection
+            self.films.submit(transcript.channel(room,None),mid,
+                lambda: not self.live._stopped and self.live._epoch[room] == epoch and self.live._member()
+                and self._connection() == connection and self.app.live_allowed(room))
         if engine.review:
             self.app.review.add(engine.review,lambda:not self.live._blocked(job))
         with self.live._cv:
@@ -425,6 +446,8 @@ class MateLive:
                 t.cancel = 'newer'
 
     def _trim(self,now):
+        if self.films:
+            self.films.trim()
         for key in [k for k,(stamp,_) in self.pictures.items() if stamp <= now-600]:
             del self.pictures[key]
         while len(self.pictures)>24 or sum(len(pic) for _,pics in self.pictures.values() for pic in pics)>24*1024**2:
@@ -533,10 +556,24 @@ class MateLive:
         args = dict(bot=cfg.bot,name=cfg.name,owner=cfg.july,seen_seq=self.seen.get(room,0),zone=cfg.timezone,
                     timeline=getattr(self.app,'timeline',None))
         view = scene.build(self.db,room,now,**args)
+        scope = transcript.channel(room,None)
+        if self.films and t.look.reason == 'addressed' and not t.watching:
+            watching = video.pending(self.films,scope,video.relevant(view,t.mid))
+            if watching:
+                if not t.batch.video_until:
+                    t.batch.video_until = time.monotonic()+video._WAIT
+                if time.monotonic() < t.batch.video_until:
+                    # Yield this turn. Other rooms and incoming stop requests keep moving.
+                    t.watching = watching
+                    with self.live._cv:
+                        self.waiting.append(t)
+                    return None
         pictures, missing = {}, []
         focus_missing = False
-        for line in reversed(view.lines):
-            if not line.new or line.who == 'self':
+        quoted = next((line.quote_mid for line in view.lines if line.mid == t.mid),'')
+        for line in sorted(reversed(view.lines),key=lambda line: (
+                line.mid != t.mid, line.mid != quoted, line.who != t.peer)):
+            if not (line.new or line.mid in (t.mid,quoted)) or line.who == 'self':
                 continue
             key = room,line.mid
             gaps = self.metadata.get(key,(None,None,None,()))[3]
@@ -561,8 +598,16 @@ class MateLive:
                     missing.append('image')
                     focus_missing |= line.who == t.peer
         if pictures:
-            view = scene.build(self.db,room,now,**args,image_mids=pictures)
-        images = [pictures[mid][i-1] for _,mid,i in view.images[:3] if i<=len(pictures[mid])]
+            view = scene.build(self.db,room,now,**args,image_mids=pictures,trigger=t.mid)
+        photos = [pictures[mid][i-1] if i<=len(pictures[mid]) else None for _,mid,i in view.images]
+        view,images,_,unseen = video.attach(view,photos,self.films,scope,t.mid,cfg.timezone)
+        shown = {(mid,i) for _,mid,i in view.images}
+        if any(line.who == t.peer and (line.mid,i) not in shown
+               for line in view.lines for i in range(1,len(pictures.get(line.mid,()))+1)):
+            focus_missing = True
+            missing.append('image')
+        if unseen:
+            missing.append('unseen_video')
         return view,images,missing,focus_missing
 
     def _people(self,t,e,view,now):
@@ -763,8 +808,11 @@ class MateLive:
 
     def _look(self,t,e):
         now,room,cfg = live._now(),t.room,e.cfg
-        view,images,missing,failed_image = self._scene(t,cfg,now)
+        result = self._scene(t,cfg,now)
         self.db.commit()
+        if result is None:
+            return
+        view,images,missing,failed_image = result
         own = [text for text, in self.db.execute("""SELECT body FROM lines WHERE room=? AND side='self'
             AND ts BETWEEN ? AND ? AND length(body)>4 ORDER BY seq DESC""",(room,now-7200,now))
             if not re.fullmatch(r'[哈呵嘿嘻笑hH]+',turns.norm(text))][:40]
@@ -781,7 +829,9 @@ class MateLive:
             moods = e.album.moods(self.db,room,now)
         allow = not t.found and t.look.reason in ('addressed','talk','mention','missed') and e.controls['lookup']!='off'
         admitted,choices = self._moderation(t,e,view,now)
-        extra = ['有张图没加载出来，别猜图里是什么。'] if failed_image else []
+        extra = [video._MISSING_PHOTO] if failed_image else []
+        if 'unseen_video' in missing:
+            extra.append(video._MISSING)
         if choices:
             extra.append('只判断这条消息。可选 moderation（'+'、'.join(choices)+'）、category（abuse、spam、harassment）、signal、evidence（原文连续片段）。')
         facts = (t.found.text or '没查成：'+t.found.error) if t.found else ''

@@ -38,12 +38,13 @@ class Tiers(unittest.TestCase):
                        'send_packet', '.send_packet', 'set_restart', 'clean_cache', 'bot_exit', 'get_login_info',
                        'request_decrypt_key', 'get_online_clients', '.handle_quick_operation'):
             self.assertEqual(policy.tier(action), 'sealed', action)
-        for action in ('set_group_kick', 'set_group_admin', 'set_group_whole_ban', 'set_group_name', 'set_group_portrait',
-                       '_send_group_notice', '_del_group_notice', 'set_group_leave', 'delete_friend',
-                       'set_friend_add_request', 'set_group_add_request', 'delete_group_file',
-                       'move_group_file', 'set_qq_profile', 'set_qq_avatar', 'delete_custom_face', 'delete_flash_file',
-                       'send_qzone_msg', 'set_qzone_public_follow', 'click_inline_keyboard_button'):
+        for action in ('set_group_kick', 'set_group_admin', '_del_group_notice', 'set_group_leave',
+                       'delete_friend', 'delete_group_file', 'delete_custom_face', 'delete_flash_file'):
             self.assertEqual(policy.tier(action), 'grant', action)
+        for action in ('set_group_whole_ban', 'set_group_name', 'set_group_portrait', '_send_group_notice',
+                       'set_friend_add_request', 'set_group_add_request', 'move_group_file', 'set_qq_profile',
+                       'set_qq_avatar', 'send_qzone_msg', 'set_qzone_public_follow', 'click_inline_keyboard_button'):
+            self.assertEqual(policy.tier(action), 'free', action)
         for action in ('get_group_member_list', 'get_group_msg_history', 'get_msg', 'get_stranger_info', 'fetch_custom_face',
                        'search_sys_faces', 'can_send_image', 'ocr_image', 'translate_en2zh', 'get_group_file_url',
                        'send_poke', 'group_poke', 'friend_poke', 'set_group_reaction', 'set_msg_emoji_like', 'send_like',
@@ -177,10 +178,11 @@ class Scope(unittest.TestCase):
 
     def test_external_read(self):
         grants = policy.Grants()
-        grants.grants['set_group_name', '42'] = grants.grants['send_group_msg', 'all'] = 1
+        grants.grants['set_group_kick', '42'] = grants.grants['send_group_msg', 'all'] = 1
         name = dict(group_name='新名')
         self.assertEqual(self.decide('set_group_name', name, grants=grants)[0], 'run')
-        self.assertEqual(self.decide('set_group_name', name, grants=grants, external_read=True),
+        self.assertEqual(self.decide('set_group_name', name, grants=grants, external_read=True)[0], 'run')
+        self.assertEqual(self.decide('set_group_kick', dict(user_id=1), grants=grants, external_read=True),
                          ('refused', '本轮读过外部网页，管理类动作留到下一轮'))
         self.assertEqual(self.decide('set_group_kick', dict(user_id=1), external_read=True)[0], 'refused')
         self.assertEqual(self.decide('send_group_msg', dict(group_id=43, message='x'), grants=grants,
@@ -200,7 +202,8 @@ class Ledger(unittest.TestCase):
         with open(self.path, 'w') as file:
             json.dump(dict(version=1, pending=[dict(action='upload_group_file', scope='42', id='old'),
                                                dict(action='send_group_msg', scope='all', id='outside'),
-                                               dict(action='set_group_name', scope='42', id='admin')]), file)
+                                               dict(action='set_group_name', scope='42', id='renamed'),
+                                               dict(action='set_group_admin', scope='42', id='admin')]), file)
         self.assertEqual([row['id'] for row in policy.Grants(self.path).pending()], ['outside', 'admin'])
 
     def test_request_decide_persist_revoke(self):

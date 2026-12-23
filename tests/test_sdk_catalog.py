@@ -39,7 +39,7 @@ class Catalog(unittest.TestCase):
         with patch.object(snow_catalog, 'ACTIONS', public.ACTIONS), \
                 patch.object(sdk_shapes, 'SHAPES', public.SHAPES), \
                 patch.object(sdk_shapes, 'OPEN_PARAMS', public.OPEN_PARAMS):
-            self.assertEqual(policy.counts(), dict(total=40, free=24, grant=10, sealed=6))
+            self.assertEqual(policy.counts(), dict(total=40, free=31, grant=3, sealed=6))
             for action in ('get_credentials', 'get_login_info', 'set_restart', 'clean_cache'):
                 self.assertEqual(policy.decide_call(action, {}, ctx, None)[0], 'sealed')
             for action in ('set_group_admin', 'set_group_name', 'set_group_kick'):

@@ -3,9 +3,11 @@
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 import time
+import unicodedata
 
 from .schema_routes import _face
 
@@ -29,6 +31,33 @@ def name(face_id) -> str:
     if type(face_id) is not str:
         return ''
     return _cache[1].get(face_id, '')
+
+
+# QQ's own faces have no character. These are the ones an emoji shows without changing the meaning.
+_EMOJI = dict(pair.split(':') for pair in """
+0:😲 2:😍 5:😭 6:☺️ 7:🤐 8:😴 9:😭 10:😅 11:😡 12:😜 13:😁 14:🙂 15:🙁 16:😎 19:🤮 20:🤭 21:😊 22:🙄 25:😪 26:😱
+27:😓 28:😄 31:🤬 32:❓ 33:🤫 34:😵 37:💀 39:👋 46:🐷 49:🤗 53:🎂 56:🔪 59:💩 60:☕ 63:🌹 64:🥀 66:❤️ 67:💔 74:☀️
+75:🌙 76:👍 77:👎 78:🤝 79:✌️ 85:😘 89:🍉 96:😰 99:👏 104:🥱 106:🥺 111:🥺 112:🔪 114:🏀 120:✊ 123:🙅 124:👌
+129:👋 137:🧨 147:🍭 169:🔫 171:🍵 172:😉 179:🐶 182:😂 187:👻 201:👍 264:🤦 271:🍉 282:🫡 294:🤩 299:🐮 305:😘
+319:🫶 320:🎉 326:😡 333:🎆 341:👋 350:🤗 355:✌️ 358:🎲 360:😘 369:🌈 370:🎉 384:🌙 395:😝 419:🚄 428:👌 472:💓 482:🫠
+""".split())
+
+
+def shown(face_id) -> str:
+    """What a page writes for a reaction: the emoji itself, a close one, or the face's name."""
+    sid = str(face_id)
+    if not re.fullmatch('[0-9]{1,6}', sid):
+        return ''
+    if sid in _EMOJI:
+        return _EMOJI[sid]
+    title = name(sid)
+    if title:
+        return f'[{title}]'
+    # Everything above QQ's own numbers is a code point.
+    char = chr(int(sid)) if 0x203c <= int(sid) <= 0x1faff else ''
+    if unicodedata.category(char or ' ') != 'So' and char not in ('‼', '⁉', '〰'):
+        return ''
+    return char + '\ufe0f' if int(sid) < 0x1f000 else char
 
 
 def _entry(row):

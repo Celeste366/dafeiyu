@@ -268,6 +268,9 @@ class Inbox:
                 if key in self._epoch:
                     self._epoch[key] += 1
                     self._visual.pop(key,None)
+                    films = getattr(getattr(self.studio,'timeline',None),'films',None)
+                    if films:
+                        films.drop(timeline.channel(None,key))
 
     def toggle(self,enabled):
         if type(enabled) is not bool:
@@ -415,6 +418,7 @@ class Inbox:
                     self._add(uid,packet['sender'].get('nickname'))
             job = SimpleNamespace(uid=uid,mid=mid,ts=ts,text=text,images=images,quoted=quoted,
                 packet=packet if getattr(self.studio,'timeline',None) and not packet.get('_notice') else None,display_only=display_only,
+                video=member and any(k in ('video','short_video') for k in kinds),
                 notice='poke' if packet.get('_notice')=='poke' else '',
                 pace_plain=uid==str(self.studio.july) and all(k=='text' for k in kinds),
                 generation=generation,wire=transport,epoch=epoch,boundary=boundary,segments=workshop_tools.segments(parts),
@@ -649,19 +653,23 @@ class Inbox:
             rows = self.db.execute("""SELECT text,answer,mid,receipt FROM inbox WHERE uid=? AND mid<>?
                        AND status IN ('sent','silent') AND ts>=? ORDER BY rowid DESC LIMIT 6""",
                        (j.uid,j.mid,max(j.ts-86400,cutoff+1))).fetchall()
-        timeline=getattr(self.studio,'timeline',None)
-        if timeline is not None and j.packet is not None:
+        log=getattr(self.studio,'timeline',None)
+        films = (getattr(j,'video',False) and self.studio.controls.get('mate') and getattr(log,'films',None))
+        if log is not None and j.packet is not None:
             try:
                 # Serialize capture with the cutoff write. A late attachment
                 # must not be added after its channel has been cleared.
                 with self._sql:
                     if j.ts>self._cutoff(j.uid) and self._can_store(j):
-                        timeline.capture(j.packet,uid=j.uid)
+                        log.capture(j.packet,uid=j.uid)
+                        if films and not j.stop:
+                            films.submit(timeline.channel(None,j.uid),j.mid,
+                                lambda: self.studio.controls.get('mate') and self._allowed(j,ignore_age=True))
             except Exception:pass
             finally:j.packet=None
         if j.stop:
             return self._update(j,'resumed' if j.boundary=='resume' else 'stopped')
-        if j.display_only:
+        if j.display_only and not films:
             return self._update(j,'unsupported')
         if self._receipts_ready:
             from . import mate_private
@@ -671,13 +679,13 @@ class Inbox:
               if not self._recalled(j.uid,mid) and not self._recalled(j.uid,receipt)]
         return rows
 
-    def _pictures(self,j,rows,trace,*,loaded=None,capacity=3):
+    def _pictures(self,j,rows,trace,*,loaded=None,capacity=3,remember=True):
         imgs=[]
         prior=False
         mode=getattr(self.studio,'controls',{}).get('lookup','off')
         with self._lock:
-            last=self._visual.get(j.uid)
-            if j.images:self._visual.pop(j.uid,None)
+            last=self._visual.get(j.uid) if remember else None
+            if j.images and remember:self._visual.pop(j.uid,None)
             elif (mode!='off' and last and last[0]>time.monotonic() and last[1:3]==(j.generation,j.epoch)
                     and (re.search('这张|那张|第[一二12]张|截图|图里|图中|看图|上图|哪个群|哪一个群|刚发的|刚才的图|前面那张',j.text)
                        or rows and rows[0][0].endswith('[图片]') and re.search('这是什么|哪个|这就是|这是哪|上面|看出|看见|看懂',j.text))):
@@ -727,7 +735,7 @@ class Inbox:
             if loaded is None and not imgs and not text:
                 self._trace(j,trace)
                 return self._update(j,'unsupported')
-        if j.images and imgs and not missing and (loaded is None or len(imgs)==len(j.images)) and mode!='off' and self._allowed(j):
+        if remember and j.images and imgs and not missing and (loaded is None or len(imgs)==len(j.images)) and mode!='off' and self._allowed(j):
             with self._lock:
                 if len(self._visual)>=6:self._visual.pop(next(iter(self._visual)))
                 if self._epoch[j.uid]==j.epoch and not self._recalled(j.uid,j.mid):

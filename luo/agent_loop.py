@@ -59,7 +59,9 @@ class Session:
                 if name not in ('web_search','read_page'):
                     self.attempted.add(name)
                 # A request rejected before consulting the docs can be retried after a lookup.
-                if not (name in ('learn_extension','design_extension','save_need') and type(result) is dict and result.get('accepted') is False):
+                if not (type(result) is dict and (
+                        name in ('learn_extension','design_extension','save_need') and result.get('accepted') is False or
+                        name=='qq_action' and result.get('retryable') is True)):
                     self.seen.add(key)
                 self.trace.append(tool.title+' · '+summary)
                 results.append(dict(op=name,result=result))
@@ -140,7 +142,8 @@ class _Turn:
         self.retry_hint=''
         self.calls=session.limits['model_calls_per_turn'] if wide else _FLOW_CALLS
         session.step_cap=session.limits['tool_steps_per_turn'] if wide else _FLOW_STEPS
-        if self.chain:session.step_cap=min(6,session.step_cap)
+        # Each explicitly mentioned target needs a step of its own.
+        if self.chain:session.step_cap=min(6+len(getattr(session,'qq_mentions',())),session.step_cap)
         self.payload,self.images,self.now=payload,images,now
         self.count=0
         self.closed=False

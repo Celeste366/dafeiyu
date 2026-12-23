@@ -92,7 +92,7 @@ def _segments(value, room):
             clean = {'data':data['data']}
         elif kind == 'image' and set(data) == {'file'}:
             # A reviewed sticker already resolved to bytes by the local album.
-            uri = qq._image_uri(data, room, None)
+            uri = qq._image_uri(data, room, None, incoming=False)
             clean = {'file':'base64://' + uri.split(',', 1)[1]}
         else:
             raise ValueError('segment')

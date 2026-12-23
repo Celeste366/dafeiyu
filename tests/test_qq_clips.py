@@ -136,6 +136,70 @@ class ClipTests(unittest.TestCase):
             self.assertEqual(results, [False, None])
             self.assertEqual(self.store._size, 0)
 
+    def test_download_pressure_keeps_voice_and_unfetched_and_shared_links(self):
+        large = VIDEO + bytes(1024)
+        store = clips.ClipStore(max_bytes=len(large)+512)
+        self.addCleanup(store.clear)
+        voice = store.add('audio',{'url':URL},'voice')
+        later = store.add('video',{'url':URL+'c'},'later')
+        first = store.add('video',{'url':URL+'a'},'first')
+        shared = store.add('video',{'url':URL+'a'},'shared')
+        second = store.add('video',{'url':URL+'b'},'second')
+        def load(url, limit, active):
+            return (AUDIO if url == URL else large) if active() else b''
+        with patch.object(clips,'_fetch',side_effect=load) as fetch:
+            self.assertEqual(store.get(first),(large,'video/mp4'))
+            self.assertEqual(store.get(second),(large,'video/mp4'))
+            self.assertLessEqual(store._size,store._max_bytes)
+            self.assertTrue(all(map(store.present,(voice,later,first,shared,second))))
+            self.assertEqual(store.get(second),(large,'video/mp4'))
+            self.assertEqual(fetch.call_count,2)
+            store.drop('first')
+            self.assertIsNone(store.get(first))
+            self.assertEqual(store.get(shared),(large,'video/mp4'))
+            self.assertEqual(fetch.call_count,3)
+            self.assertEqual(store.get(later),(large,'video/mp4'))
+            self.assertEqual(store.get(voice),(AUDIO,'audio/wav'))
+            self.assertIsNone(store.get(first))
+            store.clear()
+            self.assertFalse(any(map(store.present,(voice,later,first,shared,second))))
+            self.assertIsNone(store.get(shared))
+            self.assertEqual(fetch.call_count,5)
+
+    def test_clear_during_refetch_does_not_repopulate_readded_url(self):
+        large = VIDEO + bytes(1024)
+        store = clips.ClipStore(max_bytes=len(large)+256)
+        self.addCleanup(store.clear)
+        old = store.add('video',{'url':URL},'old')
+        other = store.add('video',{'url':URL+'b'},'other')
+        with patch.object(clips,'_fetch',return_value=large):
+            self.assertTrue(store.get(old))
+            self.assertTrue(store.get(other))
+        replaced = []
+        def replace(url, limit, active):
+            store.clear()
+            replaced.append(store.add('video',{'url':URL},'new'))
+            return large
+        with patch.object(clips,'_fetch',side_effect=replace):
+            self.assertIsNone(store.get(old))
+        self.assertEqual(len(replaced),1)
+        self.assertFalse(store.present(old))
+        with patch.object(clips,'_fetch',return_value=VIDEO):
+            self.assertEqual(store.get(replaced[0]),(VIDEO,'video/mp4'))
+
+    def test_video_can_be_served_without_displacing_inline_voice(self):
+        large = VIDEO+bytes(920)
+        store = clips.ClipStore(max_bytes=1024)
+        self.addCleanup(store.clear)
+        voice = store.add('audio',AUDIO)
+        video = store.add('video',{'url':URL})
+        with patch.object(clips,'_fetch',return_value=large) as fetch:
+            for _ in range(2):
+                self.assertTrue(store.get(video) == (large,'video/mp4'))
+                self.assertEqual(store.get(voice),(AUDIO,'audio/wav'))
+                self.assertLessEqual(store._size,1024)
+            self.assertEqual(fetch.call_count,2)
+
     def test_pinned_request_and_range_cache(self):
         self.getaddrinfo.side_effect = None
         self.getaddrinfo.return_value = [(0, 0, 0, '', ('8.8.8.8', 443))]
