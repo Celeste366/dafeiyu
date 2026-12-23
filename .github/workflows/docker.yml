@@ -1,0 +1,53 @@
+name: docker
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [uid-drop, bwrap]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t dafeiyu:test .
+      - name: Unit tests inside the image
+        run: |
+          docker run --rm --cap-drop ALL \
+            --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+            --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL \
+            -e DAFEIYU_BWRAP=${{ matrix.tier == 'bwrap' && '1' || '0' }} \
+            dafeiyu:test \
+            python3 -m unittest discover -s docker/tests -p 'test_*.py' -v
+      - name: Shared Python and Node suites (Linux-runnable subset)
+        run: |
+          docker run --rm --cap-drop ALL \
+            --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+            --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL \
+            dafeiyu:test bash -c '
+              set -e
+              for t in tests/test_*.py; do
+                n=$(basename "$t" .py)
+                case "$n" in
+                  test_fence|test_manager_start|test_install_fallback|test_orphan_gateway|test_film|test_windows_*)
+                    echo "skip (macOS/Windows-only): $n"; continue;;
+                esac
+                PYTHONPATH=.:tests python3 -B -m unittest "$n" || exit 1
+              done
+              for t in tests/test_*.mjs; do node "$t" || exit 1; done
+            '
+      - name: Smoke the runtime
+        run: |
+          docker compose up -d
+          for i in $(seq 1 60); do
+            if docker compose exec -T dafeiyu python3 docker/setup.py smoke; then break; fi
+            sleep 2
+          done
+          docker compose exec dafeiyu python3 docker/setup.py smoke
+          docker compose down -v

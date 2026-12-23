@@ -64,7 +64,8 @@ TYPES = {'web': {'.html', '.css', '.js', '.mjs', '.svg', '.png', '.jpg', '.webp'
                  '.ico', '.json', '.woff', '.woff2', '.ttf', '.webmanifest'},
          'examples': {'.json', '.jsonl'}, 'benchmark': {'.json', '.jsonl'},
          'luo': {'.py', '.json'}, 'tests': {'.py', '.json', '.mjs', '.cjs'},
-         'mac': {'.py', '.sh'}, 'platforms': {'.py'}, 'windows': {'.py'}}
+         'mac': {'.py', '.sh'}, 'platforms': {'.py'}, 'windows': {'.py'},
+         'docker': {'.py', '.yml', '.md', '.mjs'}}
 
 
 class Failure(Exception):
