@@ -2,6 +2,7 @@
 import {lookup} from 'node:dns';
 import {isIP,BlockList} from 'node:net';
 import {createHash} from 'node:crypto';
+import {createRequire} from 'node:module';
 
 function check(ok){if(!ok)throw Error('invalid profile')}
 const id=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
@@ -54,10 +55,10 @@ export function keyFor(p,read){
     return bound.key
   }catch{return ''}
 }
-async function send(p,path,key,body,signal){
+function send(p,path,key,body,signal){
   const u=target(p.base);
   check(key);
-  const transport=u.protocol==='https:'?await import('node:https'):await import('node:http');
+  const transport=createRequire(import.meta.url)(u.protocol==='https:'?'node:https':'node:http');
   const headers={'Content-Type':'application/json','Accept-Encoding':'identity',Accept:'application/json',
     ...(p.format==='anthropic'?{'x-api-key':key,'anthropic-version':'2023-06-01'}:{Authorization:'Bearer '+key})};
   const payload=body?Buffer.from(JSON.stringify(body)):null;

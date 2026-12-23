@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {createHash,createPublicKey,randomBytes,randomUUID,timingSafeEqual,verify} from 'node:crypto';
+import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import * as profiles from './profile_gateway.mjs';
@@ -519,8 +520,8 @@ export function virtualGateway(adapter){
   transport=adapter;
   return handler()
 }
-async function serve(){
-  const http=await import('node:http');
+function serve(){
+  const http=createRequire(import.meta.url)('node:http');
   const server=http.createServer(handler());
   server.requestTimeout=12000;
   server.headersTimeout=8000;
@@ -536,7 +537,7 @@ async function main(){
       const sd=fs.lstatSync(dir);requireOK(sd.isDirectory()&&sd.uid===process.getuid()&&!(sd.mode&0o077))
     }
   }
-  if(process.argv[2]==='serve')await serve();
+  if(process.argv[2]==='serve')serve();
   else if(process.argv[2]==='metadata'){
     const info=await json(api+'/models/'+model,{headers:{Authorization:'Bearer '+read('openai.secret')}});
     requireOK(info.id===model);
