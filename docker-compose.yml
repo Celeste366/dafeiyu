@@ -18,18 +18,20 @@ services:
       # 并在 ChatGPT 登录页使用 http://127.0.0.1:18766/auth/callback。
       # - "127.0.0.1:18766:18769"
     environment:
-      # DAFEIYU_ONEBOT_UPSTREAM: napcat:3001   # NapCat 联动见 docs/DOCKER.md
+      # DAFEIYU_ONEBOT_UPSTREAM: napcat:3001   # NapCat/SnowLuma 联动见 docs/DOCKER.md
       # DAFEIYU_MODEL_UPSTREAM: host.docker.internal:11434
       # DAFEIYU_LAN_ADVERTISE_IP: 192.168.1.50/24
+      # DAFEIYU_ALLOWED_HOSTS: 192.168.1.50:18765
+      # 可选：改用 Docker Secret 固定控制台口令（默认启动自动生成到 /data/.console.token）：
       # DAFEIYU_CONSOLE_TOKEN_FILE: /run/secrets/console_token
-    secrets:
-      - console_token
+    # secrets:
+    #   - console_token
     volumes:
       - dafeiyu-data:/data
       # 只读配置导入示例（取消注释后把 live.json/*.secret 放在 ./config 里）：
       # - ./config:/config:ro
     healthcheck:
-      test: ["CMD", "python3", "-c", "import http.client,sys; c=http.client.HTTPConnection('127.0.0.1',18765,timeout=3); c.request('GET','/healthz'); sys.exit(0 if c.getresponse().status==200 else 1)"]
+      test: ["CMD", "python3", "-c", "import http.client,os,sys; p=int(os.environ.get('DAFEIYU_PORT') or 18765); c=http.client.HTTPConnection('127.0.0.1',p,timeout=3); c.request('GET','/healthz'); sys.exit(0 if c.getresponse().status==200 else 1)"]
       interval: 30s
       timeout: 5s
       start_period: 60s
@@ -53,6 +55,6 @@ volumes:
   # napcat-config:
   # napcat-data:
 
-secrets:
-  console_token:
-    file: ./console.token
+# secrets:
+#   console_token:
+#     file: ./console.token

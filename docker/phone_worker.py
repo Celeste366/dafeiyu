@@ -9,18 +9,22 @@ import hashlib
 import ipaddress
 import socket
 import socketserver
-import threading
+import struct
+import time
 
 from luo.phones import PhoneHandler, Phones, _Listener
+from platforms import linux as native_linux
 
 
 def _gateway():
     try:
-        import struct
-        for line in open('/proc/net/route').read().splitlines()[1:]:
+        with open('/proc/net/route', encoding='ascii') as handle:
+            lines = handle.read().splitlines()[1:]
+        for line in lines:
             fields = line.split()
-            if len(fields) >= 3 and fields[1] == '00000000':
-                return str(ipaddress.IPv4Address(struct.pack('<I', int(fields[2], 16))))
+            if len(fields) >= 8 and fields[1] == '00000000' and fields[7] == '00000000':
+                if int(fields[3], 16) & 0x2:
+                    return str(ipaddress.IPv4Address(struct.pack('<I', int(fields[2], 16))))
     except Exception:
         pass
     return None
@@ -29,14 +33,9 @@ def _gateway():
 def _own_addresses():
     found = set()
     try:
-        for line in open('/proc/net/fib_trie').read().splitlines():
-            line = line.strip()
-            if line.startswith('+--') and ' ' in line:
-                try:
-                    found.add(line.split()[1])
-                except IndexError:
-                    pass
-    except OSError:
+        for _iface, ip, _prefix in native_linux._iface_addresses():
+            found.add(ip)
+    except Exception:
         pass
     try:
         found.add(socket.gethostbyname(socket.gethostname()))
@@ -50,7 +49,7 @@ class DockerPhones(Phones):
 
     def __init__(self, home, port, *, advertise=None, observed=None):
         super().__init__(home, port)
-        self.advertise = advertise  # (ip, prefix) in bridge mode, else None
+        self.advertise = advertise  # (ip, port) in bridge mode, else None
         self.observed = observed    # callable -> (ip, prefix, identity) | None
 
     def _look(self, epoch):
@@ -62,26 +61,50 @@ class DockerPhones(Phones):
         return super()._look(epoch)
 
     def _apply(self, observed):
-        if self.listener is not None and observed and self.listener.network != observed:
+        if not self.on or not observed:
             self._disconnect()
+            self._publish('offline' if self.on else 'off')
+            return
+        if self.listener is not None and getattr(self.listener, 'network', None) == observed:
+            # Already listening for this exact network; avoid the 10 s reconnect loop.
+            return
+        if self.advertise:
+            self._disconnect()
+            ip, prefix, identity = observed
+            if not identity or identity != self.trusted:
+                self._publish('away' if identity else 'offline')
+                return
+            try:
+                server = self._listen(ip, prefix, identity)
+                server.start()
+            except (OSError, OverflowError, RuntimeError, ValueError):
+                self._publish('busy')
+                return
+            self.listener = server
+            self._publish('open')
+            return
         super()._apply(observed)
 
     def _listen(self, ip, prefix, identity):
         if self.advertise:
             return DockerListener((ip, prefix, identity), self, advertise=self.advertise)
-        return _Listener((ip, self.port), self, prefix)
+        return DockerHostListener((ip, prefix, identity), self)
+
+
+class DockerHostListener(_Listener):
+    def __init__(self, network, phones):
+        self.network = network
+        super().__init__((network[0], phones.port), phones, network[1])
 
 
 class DockerListener(_Listener):
     def __init__(self, network, phones, *, advertise):
         self.network = network
         advertise_ip, advertise_port = advertise
-        # Bind everywhere in bridge mode; the advertised host is what QR codes and
-        # the phone's Host/Origin checks see, so PhoneHandler needs no changes.
-        socketserver.BaseServer.__init__(self, ('0.0.0.0', advertise_port), PhoneHandler)
-        self._configure(('0.0.0.0', advertise_port), phones, network[1])
-        # _configure built the subnet from the bind address; rebuild it from the LAN ip.
-        self.subnet = ipaddress.IPv4Network((advertise_ip, network[1]), strict=False)
+        # Configure subnet and PhoneHandler host from the advertised LAN address,
+        # while binding 0.0.0.0 so Docker bridge port forwarding reaches us.
+        self._configure((advertise_ip, advertise_port), phones, network[1])
+        socketserver.TCPServer.__init__(self, ('0.0.0.0', advertise_port), PhoneHandler)
         self.host = f'{advertise_ip}:{advertise_port}'
         self.gateway = _gateway()
         self.own = _own_addresses()
@@ -96,11 +119,11 @@ class DockerListener(_Listener):
             return False
         if address not in self.subnet and ip != self.gateway:
             return False
-        return super().verify_request(request, (ip, client_address[1])) \
-            if address in self.subnet else self._gate(request, client_address)
+        if address in self.subnet:
+            return super().verify_request(request, (ip, client_address[1]))
+        return self._gate(request, client_address)
 
     def _gate(self, request, client_address):
-        import time
         deadline = time.monotonic() + 20
         with self.gate:
             peers = [peer for _, peer in self.clients.values()]

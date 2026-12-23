@@ -105,7 +105,7 @@ def contents(base, version=VERSION):
         root = Path(folder)
         dirs[:] = [n for n in dirs if not n.startswith('.') and n != '__pycache__'
                    and (root != base or n in TYPES)
-                   and not (version in {'0.3', '0.4', '0.5'} and root == base and n in {'platforms', 'windows'})
+                   and not (version in {'0.3', '0.4', '0.5'} and root == base and n in {'platforms', 'windows', 'docker'})
                    and not (version == '1.0' and root == base and n in {'examples', 'benchmark'})]
         for d in dirs:
             require(not (root / d).is_symlink(), '安装材料中存在目录链接，请检查原始压缩包。')

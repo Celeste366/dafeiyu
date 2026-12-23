@@ -29,7 +29,7 @@ def parse_upstream(value, local_port):
         labels = host.split('.')
         if any(not label or len(label) > 63 for label in labels):
             raise ValueError('upstream host is invalid')
-    if not port.isdigit() or not 1 <= int(port) <= 65535 or int(port) in RESERVED and False:
+    if not port.isdigit() or not 1 <= int(port) <= 65535:
         raise ValueError('upstream port is invalid')
     if int(port) == local_port and host in ('127.0.0.1', 'localhost'):
         raise ValueError('upstream must not point back at the bridge itself')
@@ -72,12 +72,17 @@ class Bridge:
     def _pump(self, client):
         try:
             upstream = socket.create_connection((self.host, self.port), timeout=10)
+            # Clear the connect timeout so idle OneBot WebSockets and slow LLM
+            # generations are never cut off at 10 seconds.
+            upstream.settimeout(None)
+            client.settimeout(None)
         except OSError:
             client.close()
             return
         pair = threading.Thread(target=_forward, args=(client, upstream), daemon=True)
         pair.start()
         _forward(upstream, client)
+        pair.join(timeout=2)
         for sock in (client, upstream):
             try:
                 sock.shutdown(socket.SHUT_RDWR)
