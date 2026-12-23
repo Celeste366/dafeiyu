@@ -7,10 +7,10 @@ from pathlib import Path
 import re
 import json
 import sqlite3
-import stat
 import time
 from zoneinfo import ZoneInfo
 
+from platforms import native
 from . import owner as owner_info
 
 DAY=86400
@@ -221,9 +221,7 @@ def _stopped(halt):
 
 
 def _regular(path):
-    info=path.lstat()
-    return (stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and
-            not info.st_mode & 0o077 and info.st_nlink==1)
+    return native.private_path(path)
 
 
 def replay(path,archive,bot,rooms,halt):

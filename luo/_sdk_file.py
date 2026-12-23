@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import stat
 
+from platforms import native
 from . import onebot_catalog as baseline
 
 LOCAL = Path(__file__).with_name('_sdk_local.json')
@@ -49,7 +50,7 @@ def decode(raw):
 def load(path=LOCAL):
     try:
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = native.open_file(path)
         except FileNotFoundError:
             return (dict(VERSION=baseline.VERSION, SOURCE=baseline.SOURCE, SHA512='', ACTIONS=baseline.ACTIONS),
                     dict(SOURCE=baseline.SOURCE, SPEC_DIGEST=baseline.SPEC_DIGEST, OPEN_PARAMS=baseline.OPEN_PARAMS,

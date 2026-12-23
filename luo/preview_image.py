@@ -8,6 +8,7 @@ import subprocess
 import base64
 import re
 import os
+from platforms import native
 from . import qq
 
 def preview(blob):
@@ -22,8 +23,7 @@ def preview(blob):
             out=Path(folder)/'preview.jpg'
             src.write_bytes(blob)
             def run(*args):
-                return subprocess.run(['/usr/bin/sips',*args],check=True,timeout=5,capture_output=True,
-                                      env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder}).stdout
+                return native.image_command('still', *args, folder=folder, timeout=5).stdout
             dimensions=run('-g','pixelWidth','-g','pixelHeight',str(src))
             w,h=[int(n) for n in re.findall(rb'pixel(?:Width|Height):\s+([0-9]+)',dimensions)]
             if w*h>32000000 or max(w,h)>12500 or min(w,h)<=0:return b''
@@ -97,8 +97,8 @@ def grid(data,seconds=_SECONDS):
         with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
             src,out=Path(folder)/'image',Path(folder)/'grid.jpg'
             src.write_bytes(data)
-            done=subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',_GRID,str(src),str(out),str(seconds-_SPARE)],
-                                check=True,timeout=seconds,capture_output=True,env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder})
+            done=native.image_command('frames','-l','JavaScript','-e',_GRID,str(src),str(out),str(seconds-_SPARE),
+                                      folder=folder,timeout=seconds)
             cells=json.loads(done.stdout).get('cells')
             if not cells:return b''
             note=_MARK+str(int(cells)).encode()

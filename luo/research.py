@@ -1,8 +1,9 @@
 """Per-turn QQ tools. Source handles and account identifiers stay on the host."""
 from contextlib import closing, nullcontext
 from datetime import datetime
-import os,re,sqlite3,stat,threading,time
+import os,re,sqlite3,threading,time
 from zoneinfo import ZoneInfo
+from platforms import native
 from . import limits, memory, names, search_policy, topic_trace
 from .agent_loop import Session
 from .member_details import _text
@@ -159,8 +160,7 @@ class Tools(Session):
         path=self.app.directory.base/'search.sqlite'
         if start<=self.now-86400 or not rows or anchor:
             try:
-                st=path.lstat()
-                if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1 or st.st_mode&0o077
+                if (not native.private_path(path)
                     or path.parent.is_symlink() or any(os.path.lexists(str(path)+s) for s in ('-wal','-shm','-journal'))):raise ValueError()
                 with closing(sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)) as arc:
                     arc.execute('PRAGMA trusted_schema=OFF')

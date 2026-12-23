@@ -9,9 +9,11 @@ import math
 import operator
 import os
 import re
-import resource
 import subprocess
 import sys
+
+if sys.platform != 'win32':
+    import resource
 
 GUIDE = (
     '只写一个 Python 子集函数 def solve(text):，输入和返回值都是最多 1024 字的字符串。'
@@ -357,6 +359,8 @@ def _rss():
 
 
 def _limits():
+    if sys.platform == 'win32':
+        raise RuntimeFault(_LIMIT)
     limits=[(resource.RLIMIT_CPU,2),(resource.RLIMIT_FSIZE,0),
             (resource.RLIMIT_CORE,0),(resource.RLIMIT_NOFILE,16)]
     if sys.platform!='darwin':
