@@ -25,7 +25,7 @@ MANAGER = 'Manage-Dafeiyu.cmd'
 SHORTCUTS = ('Dafeiyu.lnk', 'Uninstall-Dafeiyu.lnk')
 BOOTSTRAP = (
     'windows/lifecycle.py', 'windows/package.py', 'windows/credentials.py',
-    'windows/sandbox.py', 'windows/socket_broker.py', 'windows/supervisor.py',
+    'windows/sandbox.py', 'windows/socket_broker.py', 'windows/supervisor.py', 'windows/gateway.py',
     'platforms/__init__.py', 'platforms/windows.py', 'platforms/base.py',
 )
 ENTRY = (b'from pathlib import Path\nimport sys\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n'
@@ -377,7 +377,7 @@ class Installation:
             bot = input('机器人 QQ 号：').strip()
             rooms = input('要授权的群号（多个群用逗号分开）：').replace('，', ',')
             address = input('OneBot WebSocket 地址（ws://127.0.0.1:端口）：').strip()
-            lane = input('模型服务 [1 OpenAI / 2 Anthropic / 3 本机 / 4 其他 HTTPS 服务]：').strip()
+            lane = input('模型服务 [1 OpenAI / 2 Anthropic / 3 本机 / 4 其他 HTTPS 服务 / 5 ChatGPT 订阅]：').strip()
             provider = {'consent': True}
             if lane in ('1', '2'):
                 provider['lane'] = {'1': 'terra', '2': 'claude'}[lane]
@@ -395,12 +395,14 @@ class Installation:
                 provider.update(lane='custom', style=formats[style],
                                 base=base_url(input('模型服务 HTTPS 地址：').strip()),
                                 model=input('模型名称：').strip())
+            elif lane == '5':
+                provider.update(lane='subscription', model=supervisor.liveconfig.MODELS['terra'])
             else:
-                raise ValueError('请选择模型服务 1、2、3 或 4')
+                raise ValueError('请选择模型服务 1、2、3、4 或 5')
             doc = dict(enabled=True, send=True, old_sender_stopped=True, owner=owner, bot=bot,
                        rooms=[room.strip() for room in rooms.split(',')], url=address, provider=provider)
             credentials = {}
-            model = getpass('模型密钥（本机服务无需密钥时可留空）：')
+            model = '' if lane == '5' else getpass('模型密钥（本机服务无需密钥时可留空）：')
             qq = getpass('OneBot 访问令牌（未设置时可留空）：')
             if model:
                 provider['key'] = {'file': 'model.secret'}

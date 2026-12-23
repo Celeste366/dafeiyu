@@ -1,5 +1,5 @@
 """Start and inspect the installed workbench with no unsandboxed execution path."""
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 import json
@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from luo import bridge, liveconfig
 from platforms import native
+from . import gateway
 from .sandbox import AppContainer
 from .socket_broker import open_workbench, serve_sockets
 
@@ -33,11 +34,13 @@ def binding_routes(binding):
             or binding.get('old_sender_stopped') is not True):
         raise ValueError('请确认已停止旧端的发送功能')
     model, qq = liveconfig._validate(binding, native_provider=True)
-    if model not in ('model.secret', None) or qq not in ('snowluma.secret', None):
+    if model not in ('model.secret', 'gateway.secret', None) or qq not in ('snowluma.secret', None):
         raise ValueError('Windows 凭据必须保存在 Windows 凭据库中')
     endpoint = binding['provider']
     hosts = {'terra': ('api.openai.com', 443), 'claude': ('api.anthropic.com', 443)}
-    if endpoint['lane'] in ('local', 'custom'):
+    if endpoint['lane'] == 'subscription':
+        target = ('127.0.0.1', gateway.PORT)
+    elif endpoint['lane'] in ('local', 'custom'):
         base = urlsplit(endpoint['base'])
         target = (base.hostname, base.port or 443)
     else:
@@ -46,6 +49,8 @@ def binding_routes(binding):
     if any(host == '127.0.0.1' and port == 8000
            for host, port in (qq_target, target)):
         raise ValueError('OneBot 和本机模型请使用各自的服务端口')
+    if endpoint['lane'] == 'subscription' and qq_target == target:
+        raise ValueError('OneBot 端口与订阅网关冲突')
     return {'qq': qq_target, 'model': target}
 
 
@@ -144,9 +149,8 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
     if routes:
         model, qq = liveconfig._validate(binding, native_provider=True)
         for ref, name in ((model, 'model'), (qq, 'qq')):
-            if ref is not None:
+            if ref is not None and ref != 'gateway.secret':
                 credentials[name] = installation.vault().get(name)
-    payload = json.dumps([binding, credentials, routes], ensure_ascii=False).encode('utf-8')
     media = ()
     if routes:
         from luo import qq_media
@@ -154,10 +158,19 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
         media = tuple(qq_media._FRIEND)
     executable = folder / 'runtime' / 'python.exe'
     profile = sha256(os.fsencode(str(installation.root).casefold())).hexdigest()[:32]
-    with AppContainer(profile) as container, open_workbench(0 if probe else port) as listener:
+    with ExitStack() as services, AppContainer(profile) as container, open_workbench(0 if probe else port) as listener:
         port = listener.getsockname()[1]
         sid = container.sid_string()
         grant_read(folder, sid)
+        if routes and binding['provider']['lane'] == 'subscription':
+            node = folder / 'runtime' / 'node' / 'node.exe'
+            if not node.is_file():
+                raise FailedStart('此安装包缺少订阅网关运行时，请重新安装')
+            log = services.enter_context(tempfile.TemporaryFile())
+            key = services.enter_context(gateway.serve(node, folder, folder, profile,
+                                                       installation.vault(create=True), log, grant_read=grant_read))
+            credentials['gateway'] = key
+        payload = json.dumps([binding, credentials, routes], ensure_ascii=False).encode('utf-8')
         errors = installation.root / ('probe.log' if probe else 'startup.log')
         if errors.exists():
             previous = errors.with_suffix('.previous.log')

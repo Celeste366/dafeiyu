@@ -1,0 +1,325 @@
+"""Loopback listener, credential storage and outbound transport for the isolated plan worker."""
+from concurrent.futures import Future, InvalidStateError
+from contextlib import contextmanager, suppress
+import base64
+from hashlib import sha256
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
+from http.server import BaseHTTPRequestHandler
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from urllib.parse import urlsplit
+
+from luo.loopback import ThreadingHTTPServer
+from .sandbox import AppContainer
+from .socket_broker import _connect, open_workbench
+
+
+PORT = 18766
+HOST = '127.0.0.1:18766'
+BODY_LIMIT = 12 * 1024 * 1024
+RESULT_LIMIT = 2 * 1024 * 1024
+FRAME_LIMIT = 18 * 1024 * 1024
+CALLBACK = '/auth/callback'
+ENDPOINTS = {
+    ('auth.openai.com', '/api/accounts/oauth/token'): ('POST', 'application/x-www-form-urlencoded'),
+    ('auth.openai.com', '/.well-known/jwks.json'): ('GET', None),
+    ('api.openai.com', '/v1/models'): ('GET', None),
+    ('api.openai.com', '/v1/responses'): ('POST', 'application/json'),
+}
+
+
+def upstream(payload):
+    method, raw, supplied, body = (payload[k] for k in ('method', 'url', 'headers', 'body'))
+    url = urlsplit(raw)
+    if (url.scheme != 'https' or url.netloc not in ('auth.openai.com', 'api.openai.com')
+            or url.query or url.fragment or not isinstance(body, str)):
+        raise ValueError('invalid upstream request')
+    expected, content_type = ENDPOINTS[url.hostname, url.path]
+    timeout = 40 if url.path == '/v1/responses' else 8
+    data = body.encode('utf-8')
+    if method != expected or len(data) > BODY_LIMIT or method == 'GET' and data:
+        raise ValueError('invalid upstream request')
+    headers = {'Accept-Encoding': 'identity'}
+    if content_type:
+        headers['Content-Type'] = content_type
+    if url.hostname == 'api.openai.com':
+        token = supplied['Authorization']
+        if not re.fullmatch(r'Bearer [!-~]{1,16384}', token):
+            raise ValueError('invalid authorization')
+        headers['Authorization'] = token
+    connection = HTTPSConnection(url.hostname, timeout=timeout)
+    def dial(address, seconds, source):
+        peer = _connect(address)
+        peer.settimeout(seconds)
+        return peer
+    connection._create_connection = dial
+    end = time.monotonic() + timeout
+    try:
+        connection.request(method, url.path, body=data or None, headers=headers)
+        with connection.getresponse() as response:
+            if 300 <= response.status < 400 or response.getheader('Content-Encoding', 'identity') != 'identity':
+                raise ValueError('unsupported upstream response')
+            chunks = bytearray()
+            while len(chunks) <= RESULT_LIMIT:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError()
+                if connection.sock:
+                    connection.sock.settimeout(remaining)
+                part = response.read1(min(65536, RESULT_LIMIT+1-len(chunks)))
+                if not part:
+                    return dict(status=response.status, body=base64.b64encode(chunks).decode('ascii'))
+                chunks.extend(part)
+    finally:
+        connection.close()
+    raise ValueError('oversized upstream response')
+
+
+class Pipe:
+    def __init__(self, source, target, vault):
+        self.source = source
+        self.target = target
+        self.vault = vault
+        self.write_lock = threading.Lock()
+        self.state = threading.Lock()
+        self.next = 0
+        self.calls = {}
+        self.operations = threading.BoundedSemaphore(4)
+        self.closed = False
+
+    def send(self, message):
+        frame = json.dumps(message, ensure_ascii=True, separators=(',', ':')).encode('ascii')
+        if len(frame) + 1 > FRAME_LIMIT:
+            raise ValueError('oversized gateway frame')
+        with self.write_lock:
+            self.target.write(frame + b'\n')
+            self.target.flush()
+
+    def read(self):
+        try:
+            while line := self.source.readline(FRAME_LIMIT+1):
+                if not line.endswith(b'\n') or len(line) > FRAME_LIMIT:
+                    raise ValueError('oversized gateway frame')
+                message = json.loads(line)
+                request_id = message['id']
+                if type(request_id) is not int or not 0 < request_id < 2**53:
+                    raise ValueError('invalid gateway frame')
+                kind = message['kind']
+                if kind == 'request':
+                    if self.operations.acquire(False):
+                        threading.Thread(target=self.request, args=(message,), daemon=True).start()
+                    else:
+                        self.send(dict(kind='failed', id=request_id))
+                elif kind in ('reply','failed'):
+                    with self.state:
+                        future = self.calls.get(request_id)
+                    if future:
+                        with suppress(InvalidStateError):
+                            future.set_result(message)
+                elif kind != 'cancel':
+                    raise ValueError('invalid gateway frame')
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            pass
+        finally:
+            with self.state:
+                self.closed = True
+                for future in self.calls.values():
+                    with suppress(InvalidStateError):
+                        future.set_exception(ConnectionError('gateway closed'))
+
+    def request(self, message):
+        reply = dict(id=message['id'], kind='failed')
+        try:
+            operation, payload = message['op'], message['payload']
+            if operation == 'fetch':
+                value = upstream(payload)
+            elif operation == 'store':
+                self.vault.set_document(payload['key'], payload['value'])
+                value = None
+            else:
+                raise ValueError('unknown gateway operation')
+            reply.update(kind='reply', value=value)
+        except (OSError, ValueError, TypeError, KeyError, HTTPException, RecursionError):
+            pass
+        finally:
+            with suppress(OSError, ValueError):
+                self.send(reply)
+            self.operations.release()
+
+    def call(self, method, path, headers, body):
+        with self.state:
+            if self.closed or len(self.calls) >= 8:
+                raise ConnectionError('gateway unavailable')
+            self.next += 1
+            number = self.next
+            future = self.calls[number] = Future()
+        try:
+            self.send(dict(kind='call', id=number, method=method, path=path, headers=headers,
+                           body=base64.b64encode(body).decode('ascii')))
+            return future.result(timeout=47 if path != CALLBACK else 20)
+        except TimeoutError:
+            with suppress(OSError, ValueError):
+                self.send(dict(kind='cancel', id=number))
+            raise
+        finally:
+            with self.state:
+                del self.calls[number]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.forward()
+
+    def do_POST(self):
+        self.forward()
+
+    def forward(self):
+        if self.headers.get_all('Host') != [HOST] or self.headers.get_all('Transfer-Encoding'):
+            self.send_error(400)
+            return
+        path = self.path
+        if self.command == 'GET' and path.startswith(CALLBACK+'?'):
+            if len(path) > 4096 or self.headers.get('Origin') not in (None, 'https://auth.openai.com'):
+                self.send_error(400)
+                return
+        else:
+            if not ((self.command == 'GET' and path == '/health')
+                    or (self.command == 'POST' and path in ('/authorize','/model-options','/v1/chat/completions'))):
+                self.send_error(404)
+                return
+            auth = self.headers.get_all('Authorization') or []
+            if (len(auth) != 1 or not auth[0].isascii() or self.headers.get('Origin') is not None
+                    or not secrets.compare_digest(auth[0], 'Bearer '+self.server.key)):
+                self.send_error(403)
+                return
+        length = self.headers.get_all('Content-Length') or ['0']
+        types = self.headers.get_all('Content-Type') or []
+        if len(length) != 1 or not re.fullmatch(r'[0-9]{1,8}', length[0]) or len(types)>1:
+            self.send_error(400)
+            return
+        count = int(length[0])
+        if (count > BODY_LIMIT or path != '/v1/chat/completions' and count
+                or path == '/v1/chat/completions' and (not count or types != ['application/json'])):
+            self.send_error(400)
+            return
+        if not self.server.slots.acquire(False):
+            self.send_error(503)
+            return
+        try:
+            self.connection.settimeout(8)
+            body = self.rfile.read(count)
+            headers = {'host': HOST, 'content-length': length[0]}
+            if path == '/v1/chat/completions':
+                headers['content-type'] = types[0]
+            if not path.startswith(CALLBACK+'?'):
+                headers['authorization'] = 'Bearer '+self.server.key
+            reply = self.server.pipe.call(self.command, path, headers, body)
+            status = reply['status']
+            payload = reply['body'].encode('utf-8')
+            if reply['kind'] != 'reply' or type(status) is not int or not 200 <= status < 600 or len(payload)>RESULT_LIMIT:
+                raise ValueError('gateway refused')
+        except (OSError, ValueError, KeyError, TypeError):
+            self.send_error(502)
+            return
+        finally:
+            self.server.slots.release()
+        self.send_response(status)
+        if status == 303 and path.startswith(CALLBACK+'?'):
+            self.send_header('Location','http://127.0.0.1:8000/subscription-return')
+        self.send_header('Content-Type', ('text/plain' if path.startswith(CALLBACK+'?') else 'application/json')+'; charset=utf-8')
+        self.send_header('Content-Length',str(len(payload)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class GatewayServer(ThreadingHTTPServer):
+    def handle_error(self, *_):
+        pass  # Callback URLs and request bodies must never appear in logs.
+
+
+@contextmanager
+def serve(node, folder, home, profile, vault, log, *, grant_read):
+    from platforms import native
+
+    key = secrets.token_urlsafe(32)
+    with AppContainer(profile+'-plan') as container, open_workbench(PORT) as listener:
+        grant_read(folder, container.sid_string())
+        with GatewayServer.from_listener(listener, Handler) as server:
+            read_calls, write_calls = os.pipe()
+            read_replies, write_replies = os.pipe()
+            with (os.fdopen(read_calls, 'rb') as calls, os.fdopen(write_calls, 'wb') as target,
+                  os.fdopen(read_replies, 'rb') as source, os.fdopen(write_replies, 'wb') as replies,
+                  native.directory(folder)):
+                server.key, server.pipe = key, Pipe(source, target, vault)
+                server.slots = threading.BoundedSemaphore(8)
+                with container.start(node, ['--jitless', str(folder/'windows/plan-worker.mjs')],
+                                     directory=home, service=True, stdio=(calls, replies, log)):
+                    calls.close()
+                    replies.close()
+                    reader = threading.Thread(target=server.pipe.read, daemon=True)
+                    reader.start()
+                    files = {'model.secret':key}
+                    for name in ('subscription.json','subscription-host.json'):
+                        value = vault.get_document(name)
+                        if value is not None:
+                            files[name] = value
+                    server.pipe.send(dict(kind='start', files=files))
+                    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    server_thread.start()
+                    try:
+                        yield key
+                    finally:
+                        server.shutdown()
+                        server_thread.join(2)
+                reader.join(2)
+
+
+class Link:
+    """A workbench connection using only the supervisor's approved model socket."""
+    def __init__(self, connect, key):
+        self.connect = connect
+        self.key = key
+
+    def handover_valid(self):
+        return True  # Windows OneBot is explicitly configured, with no tunnel handover.
+
+    def ensure(self, live):
+        if not self.status().get('available'):
+            raise ConnectionError('gateway unavailable')
+
+    def close(self):
+        pass  # The supervisor owns the gateway lifetime.
+
+    def rpc(self, route='health'):
+        connection = HTTPConnection('127.0.0.1', PORT, timeout=12)
+        connection._create_connection = self.connect
+        try:
+            connection.request('GET' if route == 'health' else 'POST', '/'+route,
+                               headers={'Authorization':'Bearer '+self.key})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ConnectionError('gateway unavailable')
+            return json.loads(response.read(65536))
+        finally:
+            connection.close()
+
+    def status(self):
+        try:
+            result = self.rpc()
+            if result.pop('service') != 'DafeiyuModel':
+                raise ValueError()
+            return dict(available=True, subscriptionOnly=True, subscription=result['subscription'],
+                        authorized=result['authorized'], status=result['status'], last=result['last'],
+                        issue=result['issue'], route=result['route'], selected=result['selected'],
+                        activeModel=result['activeModel'])
+        except (OSError, HTTPException, ValueError, KeyError):
+            return dict(available=False, subscriptionOnly=True)

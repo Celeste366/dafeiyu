@@ -26,6 +26,16 @@ def copy_runtime(destination):
                     ignore=shutil.ignore_patterns('__pycache__', '*.py', '*.pyc'))
 
 
+def copy_node(destination):
+    executable = shutil.which('node.exe')
+    if not executable:
+        raise OSError('Build the native installer with the existing Node.js runtime on PATH')
+    node = Path(executable)
+    destination.mkdir()
+    shutil.copyfile(node, destination / 'node.exe')
+    shutil.copyfile(node.with_name('LICENSE'), destination / 'LICENSE')
+
+
 def build(source, version, destination):
     package.version_parts(version)
     if destination.exists():
@@ -36,6 +46,7 @@ def build(source, version, destination):
         bootstrap = bundle / 'bootstrap'
         runtime = bundle / 'python'
         copy_runtime(runtime)
+        copy_node(runtime / 'node')
         for name in bootstrap_files(source):
             target = bootstrap / name
             target.parent.mkdir(parents=True, exist_ok=True)

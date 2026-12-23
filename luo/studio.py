@@ -390,6 +390,8 @@ class Studio:
                 self.alarm='album'
         # Initialise metering even if the console has no QQ binding yet.
         Pool(self)
+        if self.native_runtime is not None:
+            self.links=getattr(self.native_runtime,'gateway',None)
         if self.native_runtime is None and self.plan and (outside.enabled() or self.home.name == 'data-live'):
             from . import macos_link as platform
 
@@ -997,7 +999,7 @@ class Studio:
             code='changed'
         connected=bool(self.transport and self.transport.connected and code=='ready' and not readiness)
         details={} if self.native_runtime is None else {
-            'windowsUnavailable': ['工具工坊', '自我更新', '手机访问', '特殊图片格式', '模型订阅登录'],
+            'windowsUnavailable': ['工具工坊', '自我更新', '手机访问', '特殊图片格式'],
         }
         return dict(app='ALuo',version='1.1' if self.native_runtime is not None else VERSION,fenced=fenced(),wiring=code,connected=connected,
                     connection=self.wsstate,paused=self.paused,groups=len(self.rooms),
@@ -1140,7 +1142,7 @@ class Studio:
         if getattr(self, 'native_runtime', None) is not None:
             if route.startswith('ws-') or route.startswith('forge-'):
                 raise Problem('Windows 暂不支持工具工坊和自我更新', 409)
-            if route in ('api-profile','profile-models','profile-test','model-options'):
+            if route in ('api-profile','profile-models','profile-test') or route=='model-options' and not self.links:
                 raise Problem('请在 Windows 安装目录的设置命令中更换模型线路', 409)
             if route == 'controls' and p.get('credentials'):
                 raise Problem('请在 Windows 安装目录的设置命令中更新凭据', 409)
@@ -1382,6 +1384,8 @@ class Studio:
             self.live.revoke(room)
             return item
         if route in ('authorize','reconnect'):
+            if route=='authorize' and getattr(self,'native_runtime',None) is not None:
+                check(self.links is not None,'请先在 Windows 设置命令中选择 ChatGPT 订阅',409)
             check(self.links and self.wiring=='ready' and not self.halt.is_set(),'请检查工作台的连接配置',409)
             try:
                 self.links.ensure(True)
@@ -1564,7 +1568,9 @@ class Handler(BaseHTTPRequestHandler):
             check(not post and self.path=='/health','正在启动，请稍候',503)
             return self.send({'starting':True,'wiring':'starting','connected':False})
         if not post:
-            if self.path=='/subscription-return' and self.headers.get_all('Host')==['127.0.0.1:18765']:
+            if (self.path=='/subscription-return' and
+                    (self.headers.get_all('Host')==['127.0.0.1:18765'] or
+                     getattr(a,'native_runtime',None) is not None and self.headers.get_all('Host')==['127.0.0.1:8000'])):
                 return self.send('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/#connection"><p><a href="/#connection">返回大肥鱼工作台</a></p>'.encode(),'text/html')
             self._origin()
             if self.path=='/health':

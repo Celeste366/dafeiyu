@@ -43,7 +43,7 @@ function plan(app) {
   const state = m.available === false ? '连接模型服务后才能登录。' : status || (m.authorized ? '已登录。' : '登录后即可使用订阅额度。');
   const act = app.phone ? '' : m.authorized && !m.status ? text('重新登录', 'authorize', '', {disabled: app.note('authorize').busy}) : button('登录 ChatGPT', 'authorize', '', {disabled: m.available === false, busy: app.note('authorize').busy});
   return group('ChatGPT 订阅', html`${row('登录', html`${said(app, 'authorize')}${act}`, {sub: app.phone ? `${state}请在 Mac 上登录。` : state, key: 'signin'})}
-    ${models(app, 'channelModel', '模型', '仅用于 ChatGPT 订阅。')}
+    ${m.subscriptionOnly ? row('模型', m.activeModel || S.session.model) : models(app, 'channelModel', '模型', '仅用于 ChatGPT 订阅。')}
     ${issue?.at ? row('最近的错误', '', {sub: `${when(issue.at, app.now, app.zone)}，${trouble(issue)}${issue.started ? '，回复中断且未重试' : ''}。`, key: 'issue'}) : ''}`);
 }
 function directory(app) {
@@ -78,10 +78,11 @@ export default {
   enter: app => { if (!app.catalog && app.S?.modelLink?.available && app.S.modelLink.status !== 'node_missing') load(app); },
   view(app) {
     const S = app.S;
-    if (!S.modelLink && ['local', 'terra', 'claude'].includes(S.session?.lane)) {
-      return {body: html`<div class="page model">${group('直连 API', row('已配置的模型', S.session.model, {sub: '要更换线路，请先停止工作台，再运行 Setup.command。'}))}</div>`};
+    if (!S.modelLink && ['local', 'terra', 'claude', 'custom'].includes(S.session?.lane)) {
+      return {body: html`<div class="page model">${group('直连 API', row('已配置的模型', S.session.model, {sub: S.windowsUnavailable ? '要更换线路，请先停止工作台，再运行 Manage-Dafeiyu.cmd setup。' : '要更换线路，请先停止工作台，再运行 Setup.command。'}))}</div>`};
     }
     if (!S.controls) return {body: html`<div class="page model">${empty('无法载入模型设置', '请重新启动后再试。', html`<a class="btn" href="#settings/system">打开“维护”</a>`)}</div>`};
+    if (S.modelLink?.subscriptionOnly) return {body: html`<div class="page model">${plan(app)}${details(app)}</div>`};
     const now = present(app);
     return {body: html`<div class="page model">
       ${lead(now.tone, now.head, now.line, fix(app, now), lines(S, now))}

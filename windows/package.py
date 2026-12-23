@@ -15,6 +15,8 @@ from .credentials import plain
 
 MANIFEST = 'release.json'
 MAX_MANIFEST = 1024 * 1024
+NODE = 'runtime/node/node.exe'
+MAX_NODE = 120 * 1024 * 1024
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
 MAX_FILES = 4096
@@ -32,7 +34,7 @@ def version_parts(version):
 
 def included(name):
     return (
-        name in {'LICENSE', 'NOTICE.md'}
+        name in {'LICENSE', 'NOTICE.md', 'windows/plan-worker.mjs'}
         or name.startswith(('luo/', 'web/', 'platforms/', 'runtime/'))
         or name.startswith('windows/') and name.count('/') == 1 and name.endswith('.py')
     ) and name != 'luo/_sdk_local.json' and not name.lower().endswith(('.secret', '.dpapi', '.pyc'))
@@ -109,7 +111,7 @@ def validate(manifest):
         safe_name(name)
         folded = name.casefold()
         if (folded in seen or not isinstance(entry, dict) or entry.keys() != {'size', 'sha256'}
-                or type(entry['size']) is not int or not 0 <= entry['size'] <= MAX_FILE
+                or type(entry['size']) is not int or not 0 <= entry['size'] <= (MAX_NODE if name == NODE else MAX_FILE)
                 or not isinstance(entry['sha256'], str) or not DIGEST.fullmatch(entry['sha256'])):
             raise ValueError('Invalid or duplicate release entry')
         seen.add(folded)

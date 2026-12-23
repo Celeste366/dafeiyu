@@ -2,6 +2,7 @@
 from pathlib import Path
 import ctypes as C
 from ctypes import wintypes as W
+import json
 import os
 import stat
 import sys
@@ -11,6 +12,8 @@ import tempfile
 NAMES = ('qq', 'model')
 MAX_SECRET = 4096
 MAX_BLOB = 16384
+DOCUMENTS = {'subscription.json', 'subscription-host.json'}
+MAX_DOCUMENT = 131072
 
 
 def plain(path, *, directory):
@@ -78,7 +81,7 @@ class CredentialVault:
         plain(self.folder, directory=True)
 
     def _path(self, name):
-        if name not in NAMES:
+        if name not in NAMES and name not in DOCUMENTS:
             raise ValueError('Unknown credential')
         return self.folder / (name + '.dpapi')
 
@@ -90,17 +93,27 @@ class CredentialVault:
             raise ValueError('Expected a non-empty ASCII access token with no spaces')
 
     def set(self, name, value):
+        if name not in NAMES:
+            raise ValueError('Unknown credential')
+        self.validate(value)
+        self._set(name, value.encode('ascii'))
+
+    def _set(self, name, data):
         from platforms import native
         from platforms.base import atomic_write as write_private
 
         path = self._path(name)
-        self.validate(value)
         with native.directory(self.folder) as parent:
             if not native.private_directory(self.folder, handle=parent):
                 raise PermissionError('Windows credentials require a private directory')
-            write_private(native, path.name, _dpapi(value.encode('ascii'), name), parent=parent)
+            write_private(native, path.name, _dpapi(data, name), parent=parent)
 
     def get(self, name):
+        if name not in NAMES:
+            raise ValueError('Unknown credential')
+        return self._get(name, MAX_BLOB).decode('ascii')
+
+    def _get(self, name, limit):
         from platforms import native
 
         path = self._path(name)
@@ -110,10 +123,28 @@ class CredentialVault:
             fd = native.open_file(path.name, parent=parent)
             with os.fdopen(fd, 'rb') as stream:
                 native.enforce_private(fd)
-                blob = stream.read(MAX_BLOB + 1)
-        if not 0 < len(blob) <= MAX_BLOB:
+                blob = stream.read(limit + 1)
+        if not 0 < len(blob) <= limit:
             raise OSError('Invalid protected credential file')
-        return _dpapi(blob, name, decrypt=True).decode('ascii')
+        return _dpapi(blob, name, decrypt=True)
+
+    def set_document(self, name, value):
+        if name not in DOCUMENTS or name == 'subscription.json' and not isinstance(value, dict):
+            raise ValueError('Invalid subscription record')
+        if name == 'subscription-host.json' and (not isinstance(value, str) or len(value) > 128):
+            raise ValueError('Invalid subscription host')
+        data = json.dumps(value, separators=(',', ':'), allow_nan=False).encode('utf-8')
+        if len(data) > MAX_DOCUMENT:
+            raise ValueError('Oversized subscription record')
+        self._set(name, data)
+
+    def get_document(self, name):
+        if name not in DOCUMENTS:
+            raise ValueError('Invalid subscription record')
+        try:
+            return json.loads(self._get(name, MAX_DOCUMENT+4096))
+        except FileNotFoundError:
+            return None
 
     def contains(self, name):
         try:

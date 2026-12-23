@@ -76,7 +76,10 @@ def _validate(doc, *, native_provider=False):
         _require(type(text) is str and text.strip()==text and text.isprintable()
                  and 1 <= len(text) <= 48)
     provider = doc['provider']
-    if native_provider and isinstance(provider, dict) and provider.get('lane') == 'custom':
+    if native_provider and isinstance(provider, dict) and provider.get('lane') == 'subscription':
+        _require(provider == {'lane':'subscription','model':MODELS['terra'],'consent':True})
+        key = 'gateway.secret'
+    elif native_provider and isinstance(provider, dict) and provider.get('lane') == 'custom':
         from urllib.parse import urlsplit
         from . import api_profiles, public_reader
 
@@ -133,6 +136,8 @@ def _load(home, *, history, display, secret_reader=None):
         session = _Private(lane=p['lane'], model=p['model'], key=read(fd,key))
         if session['lane'] in ('local','custom'):
             session['base'] = p['base'].rstrip('/')
+        if session['lane']=='subscription':
+            session.update(lane='local', base='http://127.0.0.1:18766/v1')
         if session['lane']=='custom':
             session['style'] = p['style']
         token = read(fd,access)

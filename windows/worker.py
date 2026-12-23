@@ -12,6 +12,7 @@ def main():
     sys.path.insert(0, str(root))
     from platforms import native
     from platforms.base import atomic_write
+    from windows.gateway import Link
     from windows.socket_broker import SocketClient, _read
 
     if not native.fenced():
@@ -31,16 +32,20 @@ def main():
 
     client = SocketClient(requests, responses)
     native.set_network_broker(client)
+    gateway_link = (Link(client.connector('model', tuple(routes['model'])), credentials['gateway'])
+                    if 'gateway' in credentials else None)
 
     class Runtime:
         qq = staticmethod(client.connector('qq', tuple(routes.get('qq', ()))))
         model = staticmethod(client.connector('model', tuple(routes.get('model', ()))))
 
+        gateway = gateway_link
+
         @staticmethod
         def secret(_directory, reference):
             if reference is None:
                 return ''
-            name = {'model.secret': 'model', 'snowluma.secret': 'qq'}[reference]
+            name = {'model.secret': 'model', 'snowluma.secret': 'qq', 'gateway.secret': 'gateway'}[reference]
             return credentials[name]
 
     atomic_write(native, home / 'live.json', json.dumps(binding, ensure_ascii=False).encode('utf-8'))

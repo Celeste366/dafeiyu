@@ -13,7 +13,11 @@ const nonce=()=>randomBytes(32).toString('base64url');
 const now=()=>Math.floor(Date.now()/1000);
 function requireOK(value){if(!value) throw Error('unavailable')}
 function same(a,b){return typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b))}
+let transport=null;
+const exists=file=>transport?transport.exists(file):fs.existsSync(path.join(data,file));
+const fetchProvider=(url,opts)=>transport?transport.fetch(url,opts):fetch(url,opts);
 function read(file) {
+  if(transport)return transport.read(file);
   const fd=fs.openSync(path.join(data,file),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   try{
     const s=fs.fstatSync(fd);
@@ -22,14 +26,15 @@ function read(file) {
   }finally{fs.closeSync(fd)}
 }
 function save(file,obj){
+  if(transport)return transport.save(file,obj);
   const p=path.join(data,file),temp=p+'.'+nonce();
   fs.writeFileSync(temp,JSON.stringify(obj),{mode:0o600,flag:'wx',flush:true});
   fs.renameSync(temp,p);
 }
 const record='subscription.json', hostID='subscription-host.json';
-const stored=()=>fs.existsSync(path.join(data,record))?JSON.parse(read(record)):null;
+const stored=()=>exists(record)?JSON.parse(read(record)):null;
 async function request(url,opts={},timeout=8000){
-  return await fetch(url,{...opts,signal:AbortSignal.timeout(timeout),redirect:'error'});
+  return await fetchProvider(url,{...opts,signal:AbortSignal.timeout(timeout),redirect:'error'});
 }
 async function json(url,opts){
   const r=await request(url,opts);
@@ -74,6 +79,7 @@ function publicID(id){
     /^(?:gpt-|chatgpt-|o[1-9][0-9]*(?:-|$)|tts-|whisper-|dall-e-|sora-|omni-|text-|codex-|computer-use-|babbage-|davinci-|imagegen-)[a-z0-9._-]*$/.test(id)
 }
 function controls(){
+  if(transport)return {...defaults,route:'subscription'};
   let raw;
   try{raw=JSON.parse(read('controls.json'))}catch(err){
     if(err.code==='ENOENT')return defaults;
@@ -227,14 +233,17 @@ async function activeOnce(){
     if(fresh.id_token)requireOK((await claims(fresh.id_token,p.client_id))===p.sub);
     requireOK(stored()?.access_token===p.access_token);
     p={...p,...fresh,sub:p.sub,client_id:p.client_id,expires:now()+Number(fresh.expires_in)};
-    save(record,p);
+    if(transport)await save(record,p);else save(record,p);
     if(!scopeOK(p))return null
   }
   return p
 }
 let attempt=null, verdict='';
-function authorize(){
-  if(!fs.existsSync(path.join(data,hostID)))save(hostID,'urn:uuid:'+randomUUID());
+async function authorize(){
+  if(!exists(hostID)){
+    const id='urn:uuid:'+randomUUID();
+    if(transport)await save(hostID,id);else save(hostID,id);
+  }
   const host=JSON.parse(read(hostID)),prev=stored();
   const state=nonce(), n=nonce(), v=nonce(),redirect='http://127.0.0.1:18766/auth/callback';
   const params=new URLSearchParams({client_id:prev?.client_id||'dynamic_agent_client',ext_agent_host_id:host,response_type:'code',redirect_uri:redirect,scope:'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct',resource:api,state,nonce:n,code_challenge_method:'S256',code_challenge:createHash('sha256').update(v).digest('base64url')});
@@ -260,11 +269,12 @@ async function callback(req,res){
     requireOK(!prev||prev.sub===sub);
     requireOK(tokens.access_token&&tokens.expires_in>90);
     const eligible=scopeOK(tokens)&&await available(tokens.access_token);
-    save(record,{...tokens,client_id:id,sub,eligible,expires:now()+Number(tokens.expires_in)});
+    const next={...tokens,client_id:id,sub,eligible,expires:now()+Number(tokens.expires_in)};
+    if(transport)await save(record,next);else save(record,next);
     verdict=eligible?'approved':'unsupported'
   }catch{verdict=q.has('error')?'denied':'failed'}
   finally{attempt=null}
-  res.writeHead(303,{Location:'http://127.0.0.1:18765/subscription-return','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  res.writeHead(303,{Location:transport?'http://127.0.0.1:8000/subscription-return':'http://127.0.0.1:18765/subscription-return','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   res.end()
 }
 function convert(body){
@@ -291,6 +301,7 @@ function allowBackup(diag){
       'subscription_sharing_usage_limit_exceeded','subscription_sharing_usage_unavailable','subscription_sharing_user_unavailable'].includes(diag.category)
 }
 function cooldown(p,seconds){
+  if(transport)return false; // Subscription-only: never switch the user to paid generation.
   try{
     if(!p||stored()?.access_token!==p.access_token)return false;
     save(record,{...p,blockedUntil:now()+seconds});
@@ -388,7 +399,7 @@ async function dispatch(body,signal){
   signal.throwIfAborted();
   let result;
   try{
-    result=custom?await profiles.generate(custom,token,requestBody,signal):await fetch(claude?anthropic+'/messages':api+(p||responses?'/responses':'/chat/completions'),{method:'POST',body:JSON.stringify(requestBody),headers,signal,redirect:'error'});
+    result=custom?await profiles.generate(custom,token,requestBody,signal):await fetchProvider(claude?anthropic+'/messages':api+(p||responses?'/responses':'/chat/completions'),{method:'POST',body:JSON.stringify(requestBody),headers,signal,redirect:'error'});
   }catch(err){
     const summary={at:now(),route:selected,provider,custom:Boolean(custom),model:upstream,http:0,parsed:false,reason:'transport'};
     try{save('route-status.json',summary);if(p)save('plan-issue.json',summary)}catch{}
@@ -449,11 +460,11 @@ async function dispatch(body,signal){
     }catch{}
   }
 }
-function serve(){
+function handler(){
   const busy={chat:false,dev:false};
   let listing=false,probing=false;
   const key='Bearer '+read('model.secret');
-  const server=http.createServer(async(req,res)=>{
+  return async(req,res)=>{
     function respond(status,body={}){
       const payload=JSON.stringify(body);
       res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','connection':'close'});res.end(payload)
@@ -461,7 +472,7 @@ function serve(){
     if(req.headers.host==='127.0.0.1:18766'&&req.method==='GET'&&req.url.startsWith('/auth/callback?'))return callback(req,res).catch(()=>res.destroy());
     if(req.headers.host!=='127.0.0.1:18766'||req.headers.origin||!same(req.headers.authorization,key))return respond(403);
     if(req.method==='POST'&&req.url==='/authorize'){
-      try{return respond(200,authorize())}catch{return respond(409)}
+      try{return respond(200,await authorize())}catch{return respond(409)}
     }
     const testingProfile=/^\/profile-test\/([a-f0-9]{32})\/([a-f0-9]{24})$/.exec(req.url);
     if(req.method==='POST'&&testingProfile){
@@ -502,7 +513,15 @@ function serve(){
       const [status,out]=await dispatch(body,signal);
       respond(status,out||{})
     }catch{if(!res.destroyed)respond(502)}finally{if(lane)busy[lane]=false}
-  });
+  };
+}
+export function virtualGateway(adapter){
+  requireOK(transport===null);
+  transport=adapter;
+  return handler()
+}
+function serve(){
+  const server=http.createServer(handler());
   server.requestTimeout=12000;
   server.headersTimeout=8000;
   server.listen(18766,'127.0.0.1')
@@ -568,4 +587,4 @@ async function main(){
     console.log('offline parsing, backup classification and limits OK')
   }else process.exit(1)
 }
-main().catch(()=>{console.error('本地模型服务检查未完成。未记录请求内容。');process.exitCode=1})
+if(path.basename(process.argv[1]||'')!=='plan-worker.mjs')main().catch(()=>{console.error('本地模型服务检查未完成。未记录请求内容。');process.exitCode=1})

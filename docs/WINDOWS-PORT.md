@@ -4,13 +4,15 @@
 
 ## 安装和首次设置
 
-Windows CI 的原生安装检查通过后会上传 `Dafeiyu-Windows-x64`。完整解压后运行 `Install-Dafeiyu.cmd`。安装包自带 x64 CPython 标准库和 IANA 时区数据，普通用户无需安装 Python、WSL2、Docker 或额外的 Python 包。构建机的 Python 来自 GitHub Actions 的 `actions/setup-python`，时区文件来自构建环境已有的 `tzdata`。CI 中的 Node.js 22 来自 `actions/setup-node`，用于工作台脚本测试。
+Windows CI 的原生安装检查通过后会上传 `Dafeiyu-Windows-x64`。完整解压后运行 `Install-Dafeiyu.cmd`。安装包自带 x64 CPython 标准库、Node.js 22 和 IANA 时区数据，普通用户无需安装 Python、WSL2、Docker 或额外的 Python 包。构建机的 Python 来自 GitHub Actions 的 `actions/setup-python`，时区文件来自构建环境已有的 `tzdata`。网关运行时来自 `actions/setup-node` 的官方 Windows Node.js 22。
 
-默认安装在 `%LOCALAPPDATA%\Dafeiyu`。双击 `Dafeiyu.lnk` 后按提示填写主人 QQ 号、机器人 QQ 号、授权群、OneBot 11 的本机 WebSocket 地址，以及 OpenAI、Anthropic、本机模型或兼容的 HTTPS 模型接口。确认已停止旧端发送后再开始。工作台使用 `http://127.0.0.1:8000/`。
+默认安装在 `%LOCALAPPDATA%\Dafeiyu`。双击 `Dafeiyu.lnk` 后按提示填写主人 QQ 号、机器人 QQ 号、授权群、OneBot 11 的本机 WebSocket 地址，以及 OpenAI、Anthropic、本机模型或兼容的 HTTPS 模型接口，或 ChatGPT 订阅。确认已停止旧端发送后再开始。工作台使用 `http://127.0.0.1:8000/`。
 
 凭据输入不会显示在屏幕上。Windows 使用当前用户的 DPAPI 保存密文，运行时通过专用管道读取。更换连接配置时先停止工作台，再运行 `Manage-Dafeiyu.cmd setup`。
 
-Windows 工作台会标明暂不支持工具工坊、自我更新、手机访问、特殊图片格式和模型订阅登录。当前直接使用已获授权的模型连接。Windows CI 可运行网关的离线解析检查。订阅登录网关与 18766 回调仍待接入 Windows 隔离服务。
+选择「ChatGPT 订阅」后，打开「设置 → 模型 → 登录 ChatGPT」。返回工作台后即可使用订阅线路。登录回调只在 `127.0.0.1:18766` 接收，凭据在当前用户的 DPAPI 凭据库中保存。订阅网关拥有单独的 AppContainer，通过管道向管理进程请求限定的 HTTPS 连接。订阅不可用时暂停生成回复。要改用付费接口，请停止工作台并重新运行设置命令。
+
+Windows 工作台会标明暂不支持工具工坊、自我更新、手机访问和特殊图片格式。
 
 ## 管理
 

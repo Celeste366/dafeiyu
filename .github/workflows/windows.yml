@@ -1,7 +1,7 @@
 name: Windows native checks
 on:
   push:
-    branches: [main, windows]
+    branches: [main, windows, windows-next]
   pull_request:
     branches: [main, windows]
   workflow_dispatch:
@@ -25,11 +25,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
       - name: Install IANA time zone data for conversation tests
         run: python -m pip install tzdata
       - name: Native installer and AppContainer
         run: |
-          $tests = @("test_windows_install", "test_windows_sandbox", "test_platform_files")
+          $tests = @("test_windows_install", "test_windows_sandbox", "test_platform_files", "test_windows_gateway")
           python -B -m unittest -v @tests 2>&1 | Tee-Object -Variable output
           $code = $LASTEXITCODE
           if ($code -ne 0) {
@@ -88,7 +91,7 @@ jobs:
             $index++
             if ($index % 3 -ne ${{ matrix.shard }}) { continue }
             $module = $test.BaseName
-            if ($module -in @("test_windows_install", "test_windows_sandbox", "test_platform_files")) { continue }
+            if ($module -in @("test_windows_install", "test_windows_sandbox", "test_platform_files", "test_windows_gateway")) { continue }
             if ($excluded.ContainsKey($module)) {
               Write-Output "::notice title=Windows skip::$module - $($excluded[$module])"
               continue
