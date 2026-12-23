@@ -248,12 +248,14 @@ class ToolActions(unittest.TestCase):
         def slow(action, params, guard):
             result = self.admin(action, params, guard)
             if action == 'set_group_ban':
-                resume.wait(2)
+                resume.wait(5)
             return result
         self.wire.moderation = slow
-        with patch.object(mate_tools, '_SECONDS', .3):
-            found = self.scripted([self.ban(3)])
-        resume.set()
+        try:
+            with patch.object(mate_tools, '_SECONDS', 1.5):
+                found = self.scripted([self.ban(3)])
+        finally:
+            resume.set()
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(found.error, '')
         self.assertIn('结果未知', found.text)
@@ -265,8 +267,11 @@ class ToolActions(unittest.TestCase):
         self.wire.moderation = lost
         stall = threading.Event()
         self.addCleanup(stall.set)
-        with patch.object(mate_tools, '_SECONDS', .3):
-            found = self.scripted([self.ban(4)], lambda _: stall.wait(2) and None, mid='32')
+        try:
+            with patch.object(mate_tools, '_SECONDS', 1.5):
+                found = self.scripted([self.ban(4)], lambda _: stall.wait(5) and None, mid='32')
+        finally:
+            stall.set()
         self.assertEqual(found.error, '')
         self.assertIn('结果未知', found.text)
 
@@ -705,7 +710,8 @@ class ToolActions(unittest.TestCase):
             finally:
                 finished.set()
         self.mod.execute = wait
-        with self.mod._serial, patch.object(mate_tools, '_SECONDS', .3):
+        self.addCleanup(finished.wait, 3)
+        with self.mod._serial, patch.object(mate_tools, '_SECONDS', 1.5):
             found = self.turn(dict(q='样例名片'))
             self.assertTrue(entered.is_set())
             self.assertEqual(found.error, '超时了')
