@@ -268,7 +268,11 @@ def serve(node, folder, home, profile, vault, log, *, grant_read):
                   native.directory(folder)):
                 server.key, server.pipe = key, Pipe(source, target, vault)
                 server.slots = threading.BoundedSemaphore(8)
-                with container.start(node, ['--jitless', str(folder/'windows/plan-worker.mjs')],
+                # The verified release is held open, and no reparse points are allowed in it.
+                # Node's default realpath walks up to the inaccessible drive root.
+                args = ['--jitless', '--preserve-symlinks', '--preserve-symlinks-main',
+                        str(folder / 'windows' / 'plan-worker.mjs')]
+                with container.start(node, args,
                                      directory=home, service=True, stdio=(calls, replies, log)) as (_, wait):
                     calls.close()
                     replies.close()
