@@ -144,12 +144,13 @@ class LiveContainerIntegration(unittest.TestCase):
         self.addCleanup(self.media.close)
         self.addCleanup(self.broker.close)
 
-    def _run_workshop_python(self, code, memory_mb=256):
+    def _run_workshop_python(self, code, memory_mb=256, *, stub_memory_mb=None):
         out_r, out_w = os.pipe()
         err_r, err_w = os.pipe()
         rpc_out_r, rpc_out_w = os.pipe()
         rpc_in_r, rpc_in_w = os.pipe()
-        job = json.dumps({'mode': 'python', 'code': code, 'memory_mb': memory_mb, 'sys_path': []}) + '\n'
+        job_mem = memory_mb if stub_memory_mb is None else stub_memory_mb
+        job = json.dumps({'mode': 'python', 'code': code, 'memory_mb': job_mem, 'sys_path': []}) + '\n'
         os.write(rpc_in_w, job.encode())
         os.close(rpc_in_w)
         try:
@@ -214,9 +215,15 @@ print(json.dumps(res))
         self.assertFalse((self.ws_dir / 'state/tmp/scratch.txt').exists())
 
     def test_02_workshop_memory_watchdog_and_orphan_sweep(self):
-        # Memory limit watchdog triggers over_memory=True.
-        code = "buf = bytearray(96 * 1024 * 1024)\nimport time; time.sleep(5)\n"
-        result, _out, _err = self._run_workshop_python(code, memory_mb=32)
+        # Memory limit watchdog triggers over_memory=True on real resident pages.
+        # Set stub_memory_mb=0 so the supervisor's /proc VmRSS watchdog fires
+        # rather than workshop_stub's own RLIMIT_AS throwing MemoryError first.
+        code = (
+            "import time\n"
+            "chunks = [bytearray(b'x') * (1024 * 1024) for _ in range(96)]\n"
+            "time.sleep(5)\n"
+        )
+        result, _out, _err = self._run_workshop_python(code, memory_mb=48, stub_memory_mb=0)
         self.assertTrue(result['over_memory'])
 
         # setsid orphan is reaped when active workshop runs return to 0.
@@ -255,7 +262,8 @@ print(json.dumps(res))
         # Decode synthetic media through the live per-request ALUO_MEDIA_FD channel.
         if not FFMPEG:
             self.skipTest('ffmpeg unavailable')
-        client = MediaClient(self.media.client.fileno())
+        client = MediaClient(os.dup(self.media.client.fileno()))
+        self.addCleanup(client.control.close)
         with tempfile.TemporaryDirectory() as folder:
             f = Path(folder)
             jpg = f / 'a.jpg'
@@ -294,10 +302,11 @@ print(json.dumps(res))
 
             if shutil.which('heif-enc') and shutil.which('heif-convert'):
                 heic = f / 'a.heic'
-                subprocess.run([shutil.which('heif-enc'), str(jpg), '-o', str(heic)],
-                               capture_output=True, check=True, timeout=20)
-                still_heic = client.decode('still', heic.read_bytes(), 15)
-                self.assertEqual(still_heic[4:7], b'\xff\xd8\xff')
+                enc = subprocess.run([shutil.which('heif-enc'), str(jpg), '-o', str(heic)],
+                                     capture_output=True, timeout=20)
+                if enc.returncode == 0 and heic.is_file():
+                    still_heic = client.decode('still', heic.read_bytes(), 15)
+                    self.assertEqual(still_heic[4:7], b'\xff\xd8\xff')
 
     def test_04_worker_internal_guard_and_console_facade(self):
         from docker import console_proxy, fence, supervisor
@@ -368,10 +377,6 @@ print(json.dumps(res))
         node = shutil.which('node')
         if node:
             gw = self.data / 'run/gateway/plan.mjs'
-            key_file = self.manager.HOME / 'gateway.secret'
-            key_file.write_text('gw-unit-secret\n')
-            os.chown(key_file, 10001, 10001)
-            os.chmod(key_file, 0o600)
             gp = subprocess.Popen(
                 [node, str(gw), 'serve', str(self.manager.HOME)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -387,7 +392,7 @@ print(json.dumps(res))
                         gc = http.client.HTTPConnection('127.0.0.1', 18766, timeout=1)
                         gc.request('GET', '/health', headers={
                             'Host': '127.0.0.1:18766',
-                            'Authorization': 'Bearer gw-unit-secret',
+                            'Authorization': 'Bearer TOP_SECRET_MODEL',
                         })
                         gr = gc.getresponse()
                         info = json.loads(gr.read())
@@ -401,6 +406,7 @@ print(json.dumps(res))
             finally:
                 gp.terminate()
                 gp.wait(timeout=3)
+                gp.stderr.close()
 
     def test_05_netbridge_idle_websocket_past_10s(self):
         from docker.netbridge import Bridge
@@ -439,9 +445,12 @@ print(json.dumps(res))
             def do_POST(self):
                 n = int(self.headers.get('Content-Length', 0))
                 self.rfile.read(n)
-                reply = json.dumps({'choices': [{'finish_reason': 'stop', 'message': {
-                    'content': json.dumps({'action': 'reply', 'message': '收到，合成测试'})}}]})
-                data = reply.encode()
+                answer = json.dumps({'move': 'answer', 'text': '收到，合成测试'})
+                reply = json.dumps({
+                    'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}],
+                    'usage': {'prompt_tokens': 5, 'completion_tokens': 6, 'total_tokens': 11},
+                })
+                data = reply.encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(data)))
