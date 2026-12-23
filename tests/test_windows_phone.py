@@ -47,7 +47,6 @@ class WindowsPhone(unittest.TestCase):
         fixture = ('127.0.0.1', 24, 'e' * 32)
         with (tempfile.TemporaryDirectory() as home, studio.start(home, 0) as server,
               socket.create_server(('127.0.0.1', 0)) as lan):
-            self.addCleanup(server.studio.shutdown)
             lan.settimeout(.25)
             broker = SimpleNamespace(
                 phone=lambda action, value=None: [list(fixture)] if action == 'look' else True,
@@ -88,4 +87,4 @@ class WindowsPhone(unittest.TestCase):
                 manager.mac('phone-remove', {'id': device['id']})
                 self.assertIsNone(manager.authenticate(manager.listener, headers['Cookie'].partition('=')[2]))
             finally:
-                manager.close()
+                server.studio.shutdown()
