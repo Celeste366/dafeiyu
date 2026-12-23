@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 
 from .base import (
     directory, directory_info, enforce_private, enforce_private_path, lock_exclusive, open_file,
@@ -177,15 +178,15 @@ def _iface_addresses():
         import socket
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            for _real, _dev in (('', ''),):
-                pass
             ifaces = []
             try:
-                ifaces = [line.split(':')[1].strip().split('@')[0]
+                ifaces = [line.split(':', 1)[0].strip().split('@')[0]
                           for line in Path('/proc/net/dev').read_text().splitlines()[2:] if ':' in line]
             except OSError:
                 pass
             for iface in ifaces:
+                if not iface or len(iface) >= 16:
+                    continue
                 def query(request):
                     packed = struct.pack('256s', iface.encode())
                     return fcntl.ioctl(probe.fileno(), request, packed)
@@ -249,10 +250,12 @@ def network(*, cancelled=lambda: False, rank=lambda ip, identity: (), run=None):
                                      env={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}).stdout.decode('utf8', 'replace')
                 for line in out.splitlines():
                     fields = line.split()
-                    if 'lladdr' in fields and fields[0] in arp.values():
-                        pass
-                    if len(fields) >= 5 and 'lladdr' in fields:
-                        arp[fields[0]] = fields[fields.index('lladdr') + 1].lower()
+                    if 'lladdr' in fields:
+                        idx = fields.index('lladdr')
+                        if idx + 1 < len(fields):
+                            mac = fields[idx + 1].lower()
+                            if re.fullmatch(r'(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}', mac):
+                                arp[fields[0]] = ':'.join(part.zfill(2) for part in mac.split(':'))
             except Exception:
                 pass
         addresses = {}
@@ -288,9 +291,25 @@ def _env(folder):
             'LC_ALL': 'C'}
 
 
-def _run(args, timeout, folder):
-    return subprocess.run(args, capture_output=True, timeout=timeout, env=_env(folder),
-                          stdin=subprocess.DEVNULL)
+def _remaining(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError('media decode deadline exceeded')
+    return left
+
+
+def _run(args, deadline, folder):
+    return subprocess.run(args, capture_output=True, timeout=_remaining(deadline),
+                          env=_env(folder), cwd=str(folder), stdin=subprocess.DEVNULL)
+
+
+def _sample_indices(total, limit=9):
+    """Evenly spaced frame indices spanning 0..total-1."""
+    if total <= 0:
+        return []
+    if total <= limit:
+        return list(range(total))
+    return sorted({round(i * (total - 1) / (limit - 1)) for i in range(limit)})
 
 
 def _is_heic(data):
@@ -313,7 +332,7 @@ def _jpeg_ok(path):
         return False
 
 
-def _still(ffmpeg, folder, source_suffix, data, timeout):
+def _still(ffmpeg, folder, source_suffix, data, deadline):
     source = folder / ('input' + source_suffix)
     source.write_bytes(data)
     current = source
@@ -322,21 +341,25 @@ def _still(ffmpeg, folder, source_suffix, data, timeout):
         if heif:
             converted = folder / 'converted.jpg'
             try:
-                _run([heif, str(source), str(converted)], timeout, folder)
+                _run([heif, str(source), str(converted)], deadline, folder)
             except Exception:
                 pass
             if converted.is_file() and converted.stat().st_size:
                 current = converted
+            else:
+                multi = sorted(folder.glob('converted-*.jpg'))
+                if multi and multi[0].stat().st_size:
+                    current = multi[0]
     out = folder / 'still.jpg'
     _run([ffmpeg, '-v', 'error', '-i', str(current), '-frames:v', '1',
           '-vf', 'scale=1280:1280:force_original_aspect_ratio=decrease',
-          '-q:v', '4', '-y', str(out)], timeout, folder)
+          '-q:v', '4', '-y', str(out)], deadline, folder)
     if not _jpeg_ok(out):
         return b''
     return out.read_bytes()
 
 
-def _video(ffmpeg, folder, data, timeout):
+def _video(ffmpeg, folder, data, deadline):
     source = folder / 'input.mp4'
     source.write_bytes(data)
     probe = shutil.which('ffprobe')
@@ -344,7 +367,7 @@ def _video(ffmpeg, folder, data, timeout):
         return b''
     try:
         shown = _run([probe, '-v', 'error', '-show_entries', 'format=duration',
-                      '-of', 'json', str(source)], timeout, folder)
+                      '-of', 'json', str(source)], deadline, folder)
         duration = float(json.loads(shown.stdout)['format']['duration'])
     except Exception:
         return b''
@@ -356,7 +379,7 @@ def _video(ffmpeg, folder, data, timeout):
         try:
             _run([ffmpeg, '-v', 'error', '-ss', f'{duration * fraction:.3f}', '-i', str(source),
                   '-frames:v', '1', '-vf', 'scale=1280:1280:force_original_aspect_ratio=decrease',
-                  '-q:v', '4', '-y', str(out)], timeout, folder)
+                  '-q:v', '4', '-y', str(out)], deadline, folder)
         except Exception:
             return b''
         if not _jpeg_ok(out):
@@ -368,7 +391,7 @@ def _video(ffmpeg, folder, data, timeout):
     return result
 
 
-def _grid(ffmpeg, folder, data, timeout):
+def _grid(ffmpeg, folder, data, deadline):
     source = folder / 'input.bin'
     source.write_bytes(data)
     frames = []
@@ -379,14 +402,13 @@ def _grid(ffmpeg, folder, data, timeout):
         work = folder / 'dump'
         work.mkdir()
         try:
-            _run([dump, str(source)], timeout, work)
+            _run([dump, '-folder', str(work), str(source)], deadline, work)
         except Exception:
             return b''
         found = sorted(p for p in work.rglob('*') if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'})
         if not found:
             return b''
-        step = max(1, len(found) // 9)
-        frames = found[::step][:9]
+        frames = [found[i] for i in _sample_indices(len(found), 9)]
     else:
         probe = shutil.which('ffprobe')
         frames_dir = folder / 'frames'
@@ -396,29 +418,30 @@ def _grid(ffmpeg, folder, data, timeout):
             try:
                 shown = _run([probe, '-v', 'error', '-count_frames', '-select_streams', 'v:0',
                               '-show_entries', 'stream=nb_read_frames', '-of', 'json', str(source)],
-                             timeout, folder)
+                             deadline, folder)
                 total = int(json.loads(shown.stdout)['streams'][0]['nb_read_frames'])
             except Exception:
                 total = 0
         if total < 2:
-            # Unknown length: sample by time and let ffmpeg stop at the tile frame.
+            # Unknown length: sample by time with a hard cap on extracted frames.
             try:
                 _run([ffmpeg, '-v', 'error', '-i', str(source), '-vf',
-                      'fps=2,scale=426:426:force_original_aspect_ratio=decrease', '-y',
-                      str(frames_dir / 'f%03d.jpg')], timeout, folder)
+                      'fps=2,scale=426:426:force_original_aspect_ratio=decrease',
+                      '-frames:v', '45', '-y', str(frames_dir / 'f%03d.jpg')], deadline, folder)
             except Exception:
                 return b''
             found = sorted(frames_dir.glob('*.jpg'))
             if len(found) < 2:
                 return b''
-            step = max(1, len(found) // 9)
-            frames = found[::step][:9]
+            frames = [found[i] for i in _sample_indices(len(found), 9)]
         else:
-            step = max(1, total // 9)
+            indices = _sample_indices(total, 9)
+            expr = '+'.join(f'eq(n\\,{idx})' for idx in indices)
             try:
                 _run([ffmpeg, '-v', 'error', '-i', str(source), '-vf',
-                      f"select='not(mod(n\\,{step}))',scale=426:426:force_original_aspect_ratio=decrease",
-                      '-fps_mode', 'vfr', '-y', str(frames_dir / 'f%03d.jpg')], timeout, folder)
+                      f"select='{expr}',scale=426:426:force_original_aspect_ratio=decrease",
+                      '-fps_mode', 'vfr', '-frames:v', str(len(indices)), '-y',
+                      str(frames_dir / 'f%03d.jpg')], deadline, folder)
             except Exception:
                 return b''
             frames = sorted(frames_dir.glob('*.jpg'))[:9]
@@ -435,7 +458,7 @@ def _grid(ffmpeg, folder, data, timeout):
         try:
             _run([ffmpeg, '-v', 'error', '-i', str(frame), '-frames:v', '1',
                   '-vf', 'scale=426:426:force_original_aspect_ratio=decrease,pad=426:426:(ow-iw)/2:(oh-ih)/2',
-                  '-q:v', '4', '-y', str(target)], timeout, folder)
+                  '-q:v', '4', '-y', str(target)], deadline, folder)
         except Exception:
             return b''
         if not _jpeg_ok(target):
@@ -444,7 +467,7 @@ def _grid(ffmpeg, folder, data, timeout):
     try:
         _run([ffmpeg, '-v', 'error', '-framerate', '1', '-i', str(sequence / 's%03d.jpg'),
               '-vf', f'tile={cols}x{rows}:margin=8:padding=8', '-frames:v', '1',
-              '-q:v', '4', '-y', str(out)], timeout, folder)
+              '-q:v', '4', '-y', str(out)], deadline, folder)
     except Exception:
         return b''
     if not _jpeg_ok(out):
@@ -456,7 +479,7 @@ def _local_decode(operation, data, seconds):
     ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg:
         return b''
-    timeout = max(1, min(int(seconds), 20))
+    deadline = time.monotonic() + max(1, min(int(seconds), 20))
     suffix = '.bin'
     if data[:3] == b'\xff\xd8\xff':
         suffix = '.jpg'
@@ -472,12 +495,12 @@ def _local_decode(operation, data, seconds):
         with tempfile.TemporaryDirectory(prefix='dfy-media-') as name:
             folder = Path(name)
             if operation == 'still':
-                jpeg = _still(ffmpeg, folder, suffix, data, timeout)
+                jpeg = _still(ffmpeg, folder, suffix, data, deadline)
                 return len(jpeg).to_bytes(4, 'big') + jpeg if jpeg else b''
             if operation == 'video':
-                return _video(ffmpeg, folder, data, timeout)
+                return _video(ffmpeg, folder, data, deadline)
             if operation == 'grid':
-                return _grid(ffmpeg, folder, data, timeout)
+                return _grid(ffmpeg, folder, data, deadline)
     except Exception:
         return b''
     return b''

@@ -69,6 +69,13 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertEqual(len(a), 32)
 
+    def test_sample_indices_span_full_clip(self):
+        self.assertEqual(native._sample_indices(5, 9), [0, 1, 2, 3, 4])
+        idx = native._sample_indices(17, 9)
+        self.assertEqual(len(idx), 9)
+        self.assertEqual((idx[0], idx[-1]), (0, 16))
+        self.assertEqual(idx, sorted(set(idx)))
+
 
 class TestHooks(unittest.TestCase):
     def tearDown(self):
@@ -112,14 +119,18 @@ class TestLiveLinux(unittest.TestCase):
             self.assertTrue(0 <= prefix <= 32)
             self.assertTrue(len(identity) in (0, 32))
 
+    def test_iface_addresses_parses_proc_net_dev(self):
+        rows = native._iface_addresses()
+        names = {name for name, _ip, _prefix in rows}
+        self.assertIn('lo', names)
+
 
 @unittest.skipUnless(FFMPEG, 'ffmpeg is required for synthetic media')
 class TestDecodeMedia(unittest.TestCase):
     def test_still_jpeg(self):
         result = native.decode_media('still', synthetic('jpeg'), 10)
-        self.assertTrue(result.startswith((2048).to_bytes(4, 'big')) or
-                        int.from_bytes(result[:4], 'big') == len(result) - 4)
-        self.assertTrue(result[4:7] == b'\xff\xd8\xff')
+        self.assertEqual(int.from_bytes(result[:4], 'big'), len(result) - 4)
+        self.assertEqual(result[4:7], b'\xff\xd8\xff')
 
     def test_video_three_frames(self):
         result = native.decode_media('video', synthetic('mp4'), 10)
@@ -137,29 +148,43 @@ class TestDecodeMedia(unittest.TestCase):
         self.assertEqual(int.from_bytes(result[4:8], 'big'), len(result) - 8)
         self.assertTrue(result[8:11] == b'\xff\xd8\xff')
 
+    def test_grid_webp_with_anim_dump(self):
+        encoders = subprocess.run([FFMPEG, '-hide_banner', '-encoders'], capture_output=True,
+                                  text=True, timeout=10).stdout
+        if 'libwebp' not in encoders and 'webp' not in encoders:
+            self.skipTest('ffmpeg has no WebP encoder to build a fixture')
+        if not shutil.which('anim_dump'):
+            self.skipTest('anim_dump is not installed')
+        result = native.decode_media('grid', synthetic('webp'), 10)
+        self.assertGreaterEqual(int.from_bytes(result[:4], 'big'), 2)
+        self.assertEqual(int.from_bytes(result[4:8], 'big'), len(result) - 8)
+        self.assertEqual(result[8:11], b'\xff\xd8\xff')
+
     def test_grid_webp_without_anim_dump(self):
         encoders = subprocess.run([FFMPEG, '-hide_banner', '-encoders'], capture_output=True,
                                   text=True, timeout=10).stdout
         if 'libwebp' not in encoders and 'webp' not in encoders:
             self.skipTest('ffmpeg has no WebP encoder to build a fixture')
-        if shutil.which('anim_dump'):
-            self.skipTest('anim_dump present; covered by the same grid path')
-        result = native.decode_media('grid', synthetic('webp'), 10)
+        from unittest.mock import patch
+        real_which = shutil.which
+        with patch.object(native.shutil, 'which', side_effect=lambda name, *a, **kw: None if name == 'anim_dump' else real_which(name, *a, **kw)):
+            result = native.decode_media('grid', synthetic('webp'), 10)
         self.assertEqual(result, b'')
 
-    @unittest.skipUnless(shutil.which('heif-convert'), 'heif-convert is required')
+    @unittest.skipUnless(shutil.which('heif-enc') and shutil.which('heif-convert'), 'libheif tools required')
     def test_still_heic(self):
         with tempfile.TemporaryDirectory() as folder:
             jpg = Path(folder) / 'a.jpg'
             subprocess.run([FFMPEG, '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=64x48',
                             '-frames:v', '1', str(jpg)], capture_output=True, timeout=20, check=True)
             heic = Path(folder) / 'a.heic'
-            done = subprocess.run([shutil.which('heif-convert'), str(jpg), str(heic)],
+            done = subprocess.run([shutil.which('heif-enc'), str(jpg), '-o', str(heic)],
                                   capture_output=True, timeout=20)
             if done.returncode or not heic.is_file():
-                self.skipTest('heif-convert could not build a fixture')
+                self.skipTest('heif-enc could not build a fixture')
             result = native.decode_media('still', heic.read_bytes(), 10)
-            self.assertTrue(result[4:7] == b'\xff\xd8\xff')
+            self.assertEqual(int.from_bytes(result[:4], 'big'), len(result) - 4)
+            self.assertEqual(result[4:7], b'\xff\xd8\xff')
 
 
 if __name__ == '__main__':
