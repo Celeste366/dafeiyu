@@ -136,14 +136,12 @@ class Proxy:
             return False
         scope = source, scene
         with self.activity:
-            finished = True
-            if self.pending[scope]:
-                # An active turn can submit another request after receiving a tool call.
-                finished = self.activity.wait_for(
-                    lambda: self.stopped.is_set() or (
-                        not self.pending[scope] and all(turn.done() for turn in turns)
-                    ), timeout=extra,
-                )
+            # A turn without a pending request may be running a tool and still submit another one.
+            finished = self.activity.wait_for(
+                lambda: self.stopped.is_set() or (
+                    not self.pending[scope] and all(turn.done() for turn in turns)
+                ), timeout=extra,
+            )
             if self.gateway_mode:
                 self.closed_scenes.add(scope)
             return finished

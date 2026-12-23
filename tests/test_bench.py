@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Timer
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -648,6 +648,15 @@ class GatewayTest(unittest.TestCase):
             turn.set_result(None)
             self.assertTrue(waiting.result())
         self.assertEqual(self.events, ["health", "chat"] * 3)
+
+    def test_scene_waits_for_a_turn_that_is_between_model_requests(self):
+        turn = Future()
+        timer = Timer(0.1, turn.set_result, [None])
+        timer.start()
+        self.addCleanup(timer.join)
+        self.assertTrue(self.proxy.wait_for_scene("dsh", "r1-tool", 0, 2, [turn]))
+        self.assertTrue(turn.done())
+        self.assertFalse(self.proxy.wait_for_scene("dsh", "r1-stuck", 0, 0.01, [Future()]))
 
     def test_run_all_stops_and_does_not_save_success(self):
         self.selected = "blocked"
