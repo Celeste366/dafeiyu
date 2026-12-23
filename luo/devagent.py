@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from . import owner as owner_info
 from .dev_ledger import DevLedger, atomic_write, next_utc_midnight, read_json
+from .model import development_prompt as flatten
 from .workshop import WorkshopError
 
 __all__ = ["DevAgent", "DevLedger", "DevError", "flatten", "fetch_public", "LABELS"]
@@ -140,18 +141,6 @@ def summarise_args(args: dict, limit: int = 300) -> str:
         else:
             shown[key] = value
     return _short(shown, limit)
-
-
-def flatten(messages: list[dict]) -> str:
-    """The conversation as one text block, for model routes that take a single
-    user message (every chat route of this project does)."""
-    names = {"user": "任务与工具结果", "assistant": "你之前的输出"}
-    parts = []
-    for message in messages:
-        role = message.get("role")
-        parts.append(f"### {names.get(role, role)}\n{message.get('content', '')}")
-    parts.append("### 现在输出下一步（只要一个 JSON 对象）")
-    return "\n\n".join(parts)
 
 
 def parse_step(text) -> tuple[dict | None, str]:

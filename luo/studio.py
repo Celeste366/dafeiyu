@@ -30,7 +30,7 @@ from .anthropic import ClaudeModel
 from .engine import Config, Engine
 from . import api_profiles, card_page, card_worker, cards, mate_live, person, writer
 from .harness import Harness
-from .model import DEV_MAX_OUTPUT, Model, ModelError, complete as model_complete
+from .model import DEV_MAX_OUTPUT, Model, ModelError, complete as model_complete, development_prompt
 
 ROOT=Path(__file__).resolve().parents[1]
 VERSION='1.0'
@@ -232,10 +232,9 @@ class Pool:
         with the larger output cap and timeout, outside the chat budget (the
         dev ledger meters it) and without holding meter_gate, so chat turns
         never wait behind a three-minute coding step."""
-        from .devagent import flatten
         if self.lane=='offline':
             raise ModelError('not_configured')
-        text=flatten(messages)
+        text=development_prompt(messages)
         cap=int(max_output_tokens)
         if self.lane=='local' and self.studio.session.get('base')=='http://127.0.0.1:18766/v1':
             # The bundled gateway tells a long call from a chat turn by this exact size and

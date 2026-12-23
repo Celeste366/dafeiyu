@@ -69,6 +69,17 @@ def _content(payload):
     return payload.text.encode() if isinstance(payload, TextPayload) else _encode(payload)
 
 
+def development_prompt(messages: list[dict]) -> str:
+    """Write the development conversation for routes that take one user message."""
+    names = {'user': '任务与工具结果', 'assistant': '你之前的输出'}
+    parts = []
+    for message in messages:
+        role = message.get('role')
+        parts.append(f"### {names.get(role, role)}\n{message.get('content', '')}")
+    parts.append('### 现在输出下一步（只要一个 JSON 对象）')
+    return '\n\n'.join(parts)
+
+
 def _with_note(text, images):
     note = preview_image.explain(images)
     return text + b'\n\n' + note.encode() if note else text
