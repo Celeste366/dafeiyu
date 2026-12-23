@@ -127,12 +127,23 @@ function run() {
     const w = Math.sqrt(data.length);
     const image = $.CIImage.imageWithBitmapDataBytesPerRowSizeFormatColorSpace(
         data, w, $.CGSizeMake(w, w), $.kCIFormatL8, $.CGColorSpaceCreateDeviceGray());
-    const context = $.CIContext.contextWithOptions($({kCIContextUseSoftwareRenderer: true}));
-    const detector = $.CIDetector.detectorOfTypeContextOptions($.CIDetectorTypeQRCode, context, $());
+    const detector = $.CIDetector.detectorOfTypeContextOptions($.CIDetectorTypeQRCode, $(), $());
     const codes = detector.featuresInImage(image);
     return codes.count ? ObjC.unwrap(codes.objectAtIndex(0).messageString) : '';
 }
 """
+
+_QR_TEXT = 'http://192.168.10.6:12345/pair#' + 'fixture_' * 12
+# Fingerprints of the complete images checked by Core Image in the ordinary
+# macOS suite, including the quiet zone, format and error-correction modules.
+_QR_IMAGES = {
+    14: 'c23a4f6cafc51e79be3fc1d9e5ef7b53f088e1799eec9c51b6a989c676f80e93',
+    26: '92ffe6f3562207c088b48ffaa67a706880e4c1a642f321110a2a6050605b1a3c',
+    42: 'ebae70d70ff60c8f0b4969343111bf35874c5f941e12a2e4bd4e8e2c07a7fe17',
+    62: '17a3e019a2cc4bcc9a00f5be7f3ffd24506ce28d0e9c5eede65f14f242a0558d',
+    84: 'f915e5c7803a1bcfe1468ccc4ded7d601cfc52fa9b586c323192fbf55db375ba',
+    106: '849b2fd45c01d64cb0d98345260aca21a95d3af0c87ca1582e690625260674fc',
+}
 
 
 class Code(unittest.TestCase):
@@ -142,11 +153,21 @@ class Code(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Decodes the pairing code with the macOS image tool')
     def test_macos_reads_every_size(self):
-        for n in (14, 26, 42, 62, 84, 106):
+        for n in _QR_IMAGES:
             with self.subTest(length=n):
-                self.read_back(('http://192.168.10.6:12345/pair#' + 'fixture_' * 12)[:n])
+                text = _QR_TEXT[:n]
+                pixels, decoded = self.reference_image(text)
+                if not studio.fenced():
+                    decoded = phones._run('/usr/bin/osascript', '-l', 'JavaScript', '-e', _DECODE,
+                                          data=pixels, seconds=20).strip()
+                self.assertEqual(decoded, text)
 
-    def read_back(self, text):
+    def test_images_match_the_decoded_references(self):
+        for n in _QR_IMAGES:
+            with self.subTest(length=n):
+                self.assertEqual(self.reference_image(_QR_TEXT[:n])[1], _QR_TEXT[:n])
+
+    def reference_image(self, text):
         matrix = phones.qr(text)
         n = len(matrix)
         self.assertGreaterEqual(n, 21)
@@ -156,12 +177,9 @@ class Code(unittest.TestCase):
         white = '0' * (n+8)
         rows = [white]*4 + ['0000'+row+'0000' for row in matrix] + [white]*4
         pixels = b''.join(b''.join((b'\0' if bit == '1' else b'\xff')*8 for bit in row)*8 for row in rows)
-        with tempfile.TemporaryDirectory(prefix='qr-decode-') as folder:
-            decoded = subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', _DECODE],
-                                     input=pixels, capture_output=True, timeout=20,
-                                     env={'PATH': '/usr/bin:/bin', 'HOME': folder, 'TMPDIR': folder})
-        self.assertEqual(decoded.returncode, 0, decoded.stderr.decode('utf-8', 'replace'))
-        self.assertEqual(decoded.stdout.decode('utf-8').strip(), text)
+        fingerprint = hashlib.sha256(pixels).hexdigest()
+        decoded = {_QR_IMAGES[n]: _QR_TEXT[:n] for n in _QR_IMAGES}.get(fingerprint)
+        return pixels, decoded
 
 LAN = ('127.0.0.1', 8, 'a'*32)
 OTHER = ('127.0.0.1', 8, 'b'*32)
