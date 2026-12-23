@@ -13,6 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@unittest.skipUnless((ROOT / 'scripts').is_dir(), 'scripts/ is not shipped')
 class Preview(unittest.TestCase):
     def test_live_preview(self):
         with subprocess.Popen(

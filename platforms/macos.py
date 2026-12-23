@@ -13,6 +13,9 @@ from .base import (
 )
 
 
+IMAGE_TOOLS = True
+
+
 def data_home():
     return Path.home() / 'Library/Application Support/ALuo/data-live'
 

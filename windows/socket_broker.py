@@ -1,5 +1,6 @@
 """Pass only sockets opened for routes approved by the Windows supervisor."""
 from contextlib import contextmanager
+from http.client import HTTPException
 from io import FileIO
 import json
 from ipaddress import ip_address
@@ -12,6 +13,7 @@ _ROUTES = {'qq': b'Q', 'model': b'M', 'workbench': b'W', 'media': b'I'}
 _MAX_SHARE = 4096
 _MAX_REPLY = 2 * 1024 * 1024
 _MAX_REQUEST = 4096
+_MAX_MEDIA = 8
 
 
 def open_workbench(port):
@@ -212,7 +214,7 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
             metadata = json.dumps([status, mime]).encode('ascii')
             packet = len(metadata).to_bytes(2, 'big') + metadata + body
             send(number, packet if len(packet) <= _MAX_REPLY else b'')
-        except (OSError, TypeError, ValueError, OverflowError):
+        except (OSError, HTTPException, TypeError, ValueError, OverflowError):
             send(number, b'')
         finally:
             with state:
@@ -248,9 +250,12 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
                 continue
             host = argument.decode('ascii', errors='replace')
             address = (host, 443) if code == b'I' and host in media else addresses.get(code)
-            route = (code, host) if code == b'I' else code
+            # Several pictures and clips may load from one host at the same time.
+            route = (code, number) if code == b'I' else code
             with state:
                 allowed = (address is not None or code == workbench) and route not in active and number not in pending
+                if code == b'I' and sum(type(entry) is tuple for entry in active) >= _MAX_MEDIA:
+                    allowed = False
                 if allowed:
                     active.add(route)
             if not allowed:

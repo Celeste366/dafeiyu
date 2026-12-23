@@ -10,6 +10,9 @@ from .base import (
 from .macos import network
 
 
+IMAGE_TOOLS = False
+
+
 def data_home():
     root = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
     return root / 'dafeiyu/data-live'

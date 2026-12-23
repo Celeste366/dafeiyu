@@ -1,5 +1,5 @@
 """Start and inspect the installed workbench with no unsandboxed execution path."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 import json
@@ -61,13 +61,19 @@ def grant_read(folder, sid):
 
 
 def network_http(operation, value, timeout):
-    from luo import public_browse, public_reader, web_lookup
+    from luo import events, public_browse, public_reader, web_lookup
 
     if type(timeout) not in (int, float) or not 0 < timeout <= 12:
         raise ValueError('invalid network deadline')
     end = time.monotonic() + timeout
     if operation == 'page':
         return public_reader._request(value, end, lambda: True)
+    if operation == 'feed':
+        # Chosen by the owner, so the rules for links pasted in a chat do not apply.
+        address = events._url(value)
+        address = address._replace(path=address.path or '/')
+        target = address.path + ('?' + address.query if address.query else '')
+        return public_reader._send(address, target, end, lambda: True)
     if operation == 'browse':
         return public_browse._request(value, end)
     if operation == 'search':
@@ -184,6 +190,10 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
                                           http=network_http if routes else None, media=media)
                         except (OSError, KeyError):
                             pass
+                        finally:
+                            # A closed channel ends the service. Silence would leave it waiting.
+                            with suppress(OSError):
+                                responses.close()
 
                     server = threading.Thread(target=broker, daemon=True)
                     server.start()

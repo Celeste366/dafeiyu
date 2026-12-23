@@ -44,6 +44,23 @@ class TempRoot(unittest.TestCase):
 
 
 class Controls(TempRoot):
+    def test_a_program_entering_another_sandbox_is_not_taken_for_ours(self):
+        class Sandbox:
+            """Open until the first question was answered, then inside a sandbox with its own mark."""
+            def __init__(self, allowed, first=()):
+                self.allowed, self.first, self.asked = allowed, first, 0
+
+            def sandbox_check(self, pid, operation, kind, name):
+                self.asked += 1
+                allowed = self.first if self.asked == 1 and self.first else self.allowed
+                return 0 if name.value.decode() in allowed else 1
+
+        mine, other, none = 'aluo.fence.mine', 'aluo.fence.other', 'aluo.fence.none'
+        self.assertFalse(fence._marked(Sandbox({other}, first={mine, other, none}), 1, mine))
+        self.assertFalse(fence._marked(Sandbox({mine, other, none}), 1, mine))
+        self.assertFalse(fence._marked(Sandbox({other}), 1, mine))
+        self.assertTrue(fence._marked(Sandbox({mine}), 1, mine))
+
     def test_failure_is_closed(self):
         with patch.object(self.m.fence, 'check', return_value=False), patch.object(subprocess, 'Popen') as run:
             with self.assertRaisesRegex(self.m.Failure, '隔离没有打开') as exc:

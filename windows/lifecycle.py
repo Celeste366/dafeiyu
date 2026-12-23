@@ -226,6 +226,8 @@ class Installation:
         with locked(self.operation), locked(self.runtime):
             supervisor.binding_routes(doc)
             if secrets:
+                # An interruption must not leave a new key paired with the old provider.
+                atomic_write(self.root / 'binding.json', b'{"enabled": false}')
                 vault = self.vault(create=True)
                 for name, value in secrets.items():
                     vault.set(name, value)
@@ -278,11 +280,18 @@ class Installation:
             quarantine.rename(destination)
             raise
 
+    @staticmethod
+    def _older(state):
+        """Whether an automatic return leads back. After a manual rollback it would lead to the version just left."""
+        active, previous = state['active'], state['previous']
+        return (active is not None and previous is not None and
+                package.version_parts(previous['version']) < package.version_parts(active['version']))
+
     def rollback(self, *, failed=None):
         with locked(self.operation), locked(self.runtime):
             state = self._state()
             previous = state['previous']
-            if failed is not None and (failed != state['active'] or previous is None):
+            if failed is not None and (failed != state['active'] or not self._older(state)):
                 return None
             if previous is None:
                 raise ValueError('No earlier release to restore')
@@ -296,7 +305,7 @@ class Installation:
         try:
             plain(self.stop_signal, directory=False)
             return self.stop_signal.read_bytes() == run_id
-        except FileNotFoundError:
+        except OSError:  # Missing, or held by another program. The next look is soon.
             return False
 
     @contextmanager
@@ -317,7 +326,7 @@ class Installation:
                 ready = service.enter_context(supervisor.workbench(folder, self, **options))
             except supervisor.FailedStart:
                 previous = state['previous']
-                if previous is None:
+                if not self._older(state):
                     raise
                 folder = self._release(previous)
                 print('当前版本无法启动，正在恢复上一版本', file=sys.stderr, flush=True)

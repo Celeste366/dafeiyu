@@ -206,7 +206,9 @@ def test_profile(tree, scratch, ports=(), marks=(), *, node=None):
 def _marked(lib, pid, mark):
     def may(name):  # 2: a mach service name, 0x40000000: do not log
         return lib.sandbox_check(pid, b'mach-lookup', 2 | 0x40000000, ctypes.c_char_p(name.encode())) == 0
-    return may(mark) and not may('aluo.fence.none')
+    # An open process may enter another sandbox between two questions. Without the last
+    # one it would pass for ours, and whoever asked would kill a program just starting.
+    return may(mark) and not may('aluo.fence.none') and may(mark)
 
 
 def sweep(mark):

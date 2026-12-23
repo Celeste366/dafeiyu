@@ -59,7 +59,7 @@ function run([from]) {
 """
 
 def preview(blob):
-    if not isinstance(blob,bytes) or not 24<=len(blob)<=MAX_FILE or not kind(blob):
+    if not native.IMAGE_TOOLS or not isinstance(blob,bytes) or not 24<=len(blob)<=MAX_FILE or not kind(blob):
         return b''
     try:
         with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
@@ -142,7 +142,7 @@ def moving(data):
 def grid(data,seconds=_SECONDS):
     """An animation as one JPEG of up to nine moments in order, or b''. The file itself says that it is one."""
     seconds=min(seconds,_SECONDS)
-    if seconds<2 or not isinstance(data,bytes) or not 24<=len(data)<=MAX_FILE or not moving(data):return b''
+    if not native.IMAGE_TOOLS or seconds<2 or not isinstance(data,bytes) or not 24<=len(data)<=MAX_FILE or not moving(data):return b''
     try:
         with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
             src,out=Path(folder)/'image',Path(folder)/'grid.jpg'
@@ -355,6 +355,9 @@ def film(data, seconds=_FILM_SECONDS, *, alternatives=None):
     """Ordered sheets. Optionally draw shorter, full-span selections in the same decode pass."""
     from .qq_clips import _mime
     log = logging.getLogger(__name__)
+    if not native.IMAGE_TOOLS:
+        log.warning('视频画面未读取：此系统暂不支持')
+        return []
     until = time.monotonic() + min(seconds, _FILM_SECONDS)
     mime = _mime('video', data) if isinstance(data,bytes) else ''
     suffix = {'video/mp4':'.mp4', 'video/quicktime':'.mov', 'video/3gpp':'.3gp', 'video/3gpp2':'.3g2'}.get(mime)

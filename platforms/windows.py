@@ -367,6 +367,9 @@ def unlink(path, *, parent=None):
     os.unlink(_child(parent, path) if parent is not None else path)
 
 
+IMAGE_TOOLS = False
+
+
 def data_home():
     return Path(os.environ['LOCALAPPDATA']) / 'Dafeiyu/data-live'
 

@@ -308,7 +308,7 @@ def fetch_feed(url: str, now: int, *, tags=()) -> list[dict]:
 
     broker = getattr(native, 'network_broker', lambda: None)()
     if broker is not None:
-        status, _, xml = broker.fetch('page', url, 6)
+        status, _, xml = broker.fetch('feed', url, 6)
         if status != 200:
             raise ValueError("Unsupported feed response")
         return _parse_feed(xml, url, now, tags)
