@@ -32,6 +32,7 @@ def main():
 
     client = SocketClient(requests, responses)
     native.set_network_broker(client)
+    native.enable_image_tools((root / 'runtime' / 'media' / 'decode.exe').is_file() and binding['enabled'])
     gateway_link = (Link(client.connector('model', tuple(routes['model'])), credentials['gateway'])
                     if 'gateway' in credentials else None)
 

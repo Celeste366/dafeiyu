@@ -9,7 +9,7 @@ import socket
 import threading
 
 
-_ROUTES = {'qq': b'Q', 'model': b'M', 'workbench': b'W', 'media': b'I'}
+_ROUTES = {'qq': b'Q', 'model': b'M', 'workbench': b'W', 'media': b'I', 'decode': b'D'}
 _MAX_SHARE = 4096
 _MAX_REPLY = 2 * 1024 * 1024
 _MAX_REQUEST = 4096
@@ -160,7 +160,7 @@ def _connect(address):
     raise ConnectionError('no approved address accepted the connection')
 
 
-def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=None, http=None, media=()):
+def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=None, http=None, media=(), decode=None):
     """Keep each route's connection attempts independent and bound pending sockets."""
     addresses = {_ROUTES[name]: address for name, address in routes.items()}
     workbench = _ROUTES['workbench']
@@ -174,6 +174,7 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
     pending = {}
     active = set()
     closed = False
+    decoders = threading.BoundedSemaphore(1)
 
     def send(number, payload):
         with output:
@@ -220,6 +221,25 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
             with state:
                 in_flight.discard(number)
 
+    def decode_job(number, operation):
+        route = _ROUTES['decode']
+        try:
+            local, peer = socket.socketpair()
+        except OSError:
+            with state:
+                active.discard(route)
+            decoders.release()
+            send(number, b'')
+            return
+        try:
+            with local:
+                connect(route, number, peer, None)
+                decode(operation, local)
+        except (OSError, ValueError):
+            pass
+        finally:
+            decoders.release()
+
     in_flight = set()
     # Daemon dialers cannot keep the process alive if a system DNS call stalls.
     try:
@@ -249,6 +269,17 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
                     send(number, b'')
                 continue
             host = argument.decode('ascii', errors='replace')
+            if code == _ROUTES['decode']:
+                with state:
+                    allowed = (decode is not None and host in ('still', 'video') and code not in active
+                               and number not in pending and decoders.acquire(False))
+                    if allowed:
+                        active.add(code)
+                if allowed:
+                    threading.Thread(target=decode_job, args=(number, host), daemon=True).start()
+                else:
+                    send(number, b'')
+                continue
             address = (host, 443) if code == b'I' and host in media else addresses.get(code)
             # Several pictures and clips may load from one host at the same time.
             route = (code, number) if code == b'I' else code

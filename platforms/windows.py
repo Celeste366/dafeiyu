@@ -370,6 +370,30 @@ def unlink(path, *, parent=None):
 IMAGE_TOOLS = False
 
 
+def enable_image_tools(enabled):
+    global IMAGE_TOOLS
+    IMAGE_TOOLS = enabled
+
+
+def decode_media(operation, data, seconds):
+    from windows.media import INPUT_LIMIT, OUTPUT_LIMIT
+    from windows.socket_broker import _read
+
+    broker = network_broker()
+    if not IMAGE_TOOLS or broker is None or not 24 <= len(data) <= INPUT_LIMIT or seconds < 1:
+        return b''
+    try:
+        with broker.connect('decode', operation) as peer:
+            peer.settimeout(min(seconds, 13))
+            peer.sendall(len(data).to_bytes(4, 'big'))
+            peer.sendall(data)
+            with peer.makefile('rb') as response:
+                size = int.from_bytes(_read(response, 4), 'big')
+                return _read(response, size) if 0 < size <= OUTPUT_LIMIT else b''
+    except OSError:
+        return b''
+
+
 def data_home():
     return Path(os.environ['LOCALAPPDATA']) / 'Dafeiyu/data-live'
 

@@ -58,9 +58,30 @@ function run([from]) {
 }
 """
 
+def _windows_jpegs(result):
+    pictures = []
+    while result and len(pictures) < 3:
+        size = int.from_bytes(result[:4], 'big')
+        if not 24 <= size <= 1024**2 or len(result) < size + 4:
+            return []
+        picture, result = result[4:size + 4], result[size + 4:]
+        if not picture.startswith(b'\xff\xd8\xff'):
+            return []
+        try:
+            qq._image_uri({'file_id':'preview'},'',lambda *_:picture)
+        except ValueError:
+            return []
+        pictures.append(picture)
+    return [] if result else pictures
+
+
 def preview(blob):
     if not native.IMAGE_TOOLS or not isinstance(blob,bytes) or not 24<=len(blob)<=MAX_FILE or not kind(blob):
         return b''
+    decode = getattr(native, 'decode_media', None)
+    if decode is not None:
+        pictures = _windows_jpegs(decode('still', blob, 10))
+        return pictures[0] if len(pictures) == 1 else b''
     try:
         with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
             src=Path(folder)/'image'
@@ -143,6 +164,8 @@ def grid(data,seconds=_SECONDS):
     """An animation as one JPEG of up to nine moments in order, or b''. The file itself says that it is one."""
     seconds=min(seconds,_SECONDS)
     if not native.IMAGE_TOOLS or seconds<2 or not isinstance(data,bytes) or not 24<=len(data)<=MAX_FILE or not moving(data):return b''
+    if hasattr(native, 'decode_media'):
+        return b''  # The Windows decoder returns a first-frame preview for still and animated images.
     try:
         with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
             src,out=Path(folder)/'image',Path(folder)/'grid.jpg'
@@ -342,6 +365,8 @@ function run([from,folder,alternates,scanSeconds]) {
 """
 _FILM_MARK = b'aluo-film:'
 _FILM_NOTE = re.compile(rb'\xff\xd8\xff\xfe..'+_FILM_MARK+rb'([1-9]|1[0-2]):([1-9][0-9]{0,11}):([1-3]):([1-3])\xff', re.S)
+_VIDEO_MARK = b'dfy-video:'
+_VIDEO_NOTE = re.compile(rb'\xff\xd8\xff\xfe..'+_VIDEO_MARK+rb'([1-9][0-9]{0,3}):([1-3]):([1-3])\xff', re.S)
 _FILM_SECONDS = 20
 
 
@@ -364,6 +389,19 @@ def film(data, seconds=_FILM_SECONDS, *, alternatives=None):
     if not suffix:
         log.warning('视频画面未读取：格式或大小不支持')
         return []
+    decode = getattr(native, 'decode_media', None)
+    if decode is not None:
+        result = decode('video', data, min(seconds, _FILM_SECONDS))
+        length = int.from_bytes(result[:4], 'big')
+        frames = _windows_jpegs(result[4:]) if 0 < length <= 3600 else []
+        if len(frames) != 3:
+            log.warning('视频画面未读取：系统解码失败')
+            return []
+        pictures = [_marked(frame, _VIDEO_MARK + f'{length}:{page}:3'.encode())
+                    for page, frame in enumerate(frames, 1)]
+        if alternatives is not None:
+            alternatives.update({1: [_marked(frames[1], _VIDEO_MARK + f'{length}:1:1'.encode())], 3: pictures})
+        return pictures
     sheets = {}
     reason = '无法解码'
     try:
@@ -400,6 +438,8 @@ def film(data, seconds=_FILM_SECONDS, *, alternatives=None):
 
 def moments(data):
     """How many moments a picture made by grid() or film() shows, else 0."""
+    if _VIDEO_NOTE.match(data):
+        return 1
     m = _FILM_NOTE.match(data) or re.match(rb'\xff\xd8\xff\xfe..'+_MARK+rb'([2-9])\xff',data[:40],re.S)
     return int(m[1]) if m else 0
 
@@ -421,6 +461,10 @@ def explain(uris):
             count,length,page,size = map(int,marker.groups())
             part = f'（同一段视频的第{page}/{size}张）' if size > 1 else ''
             films.append(f'第{i}张图来自一段{length}秒的视频{part}，按时间先后截了{count}帧，角上标了时间，从左到右、从上到下看。')
+        elif marker := _VIDEO_NOTE.match(data):
+            length, page, size = map(int,marker.groups())
+            part = f'（同一段视频的第{page}/{size}张）' if size > 1 else ''
+            films.append(f'第{i}张图来自一段{length}秒的视频{part}，只包含一帧画面。')
         elif n := moments(data):
             found.append(f'第{i}张图是一段动图，按时间先后截了{n}格，从左到右、从上到下看。')
     note = ''.join(found)+'每张动图里的格子是它自己一段画面的前后，不是拼图或漫画；按动起来的样子理解，别提格子。' if found else ''

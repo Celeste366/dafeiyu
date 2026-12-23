@@ -162,6 +162,11 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
         port = listener.getsockname()[1]
         sid = container.sid_string()
         grant_read(folder, sid)
+        decode = None
+        if not probe and (folder / 'runtime' / 'media' / 'decode.exe').is_file():
+            from . import media as native_media
+
+            decode = services.enter_context(native_media.serve(folder, profile, grant_read))
         if routes and binding['provider']['lane'] == 'subscription':
             node = folder / 'runtime' / 'node' / 'node.exe'
             if not node.is_file():
@@ -200,7 +205,7 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
                             responses.flush()
                             serve_sockets(requests, responses, pid, routes, listener=listener,
                                           stopping=lambda: stopping.is_set() or stop_requested(),
-                                          http=network_http if routes else None, media=media)
+                                          http=network_http if routes else None, media=media, decode=decode)
                         except (OSError, KeyError):
                             pass
                         finally:

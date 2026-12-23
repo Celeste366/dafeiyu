@@ -1,0 +1,8 @@
+@echo off
+setlocal DisableDelayedExpansion
+set "DAFEIYU_VS="
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "DAFEIYU_VS=%%i"
+if not defined DAFEIYU_VS exit /b 1
+call "%DAFEIYU_VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+cl /nologo /std:c++17 /O2 /MT /EHsc /W4 /D_WIN32_WINNT=0x0A00 /Fe:decode.exe "%~dp0media.cpp" /link ole32.lib windowscodecs.lib shlwapi.lib mfplat.lib mfreadwrite.lib mfuuid.lib delayimp.lib /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll
+exit /b %errorlevel%

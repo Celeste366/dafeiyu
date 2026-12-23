@@ -2,7 +2,9 @@
 import argparse
 from importlib.resources import files
 from pathlib import Path
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -36,6 +38,15 @@ def copy_node(destination):
     shutil.copyfile(node.with_name('LICENSE'), destination / 'LICENSE')
 
 
+def build_decoder(source, destination, temporary):
+    destination.mkdir()
+    system = Path(os.environ['SystemRoot']) / 'System32' / 'cmd.exe'
+    script = source / 'windows' / 'build-media.cmd'
+    subprocess.run(f'cmd.exe /d /s /c ""{script}""', executable=system, cwd=temporary,
+                   check=True, timeout=100)
+    (Path(temporary) / 'decode.exe').replace(destination / 'decode.exe')
+
+
 def build(source, version, destination):
     package.version_parts(version)
     if destination.exists():
@@ -47,6 +58,7 @@ def build(source, version, destination):
         runtime = bundle / 'python'
         copy_runtime(runtime)
         copy_node(runtime / 'node')
+        build_decoder(source, runtime / 'media', temporary)
         for name in bootstrap_files(source):
             target = bootstrap / name
             target.parent.mkdir(parents=True, exist_ok=True)

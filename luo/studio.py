@@ -999,7 +999,9 @@ class Studio:
             code='changed'
         connected=bool(self.transport and self.transport.connected and code=='ready' and not readiness)
         details={} if self.native_runtime is None else {
-            'windowsUnavailable': ['工具工坊', '自我更新', '手机访问', '特殊图片格式'],
+            'windowsUnavailable': ['工具工坊', '自我更新', '手机访问'] + (
+                ['JP2 和缺少系统解码器的 HEIC 或 AVIF', '动图多帧预览'] if native.IMAGE_TOOLS
+                else ['特殊图片格式', '视频画面']),
         }
         return dict(app='ALuo',version='1.1' if self.native_runtime is not None else VERSION,fenced=fenced(),wiring=code,connected=connected,
                     connection=self.wsstate,paused=self.paused,groups=len(self.rooms),

@@ -12,7 +12,13 @@ Windows CI 的原生安装检查通过后会上传 `Dafeiyu-Windows-x64`。完�
 
 选择「ChatGPT 订阅」后，打开「设置 → 模型 → 登录 ChatGPT」。返回工作台后即可使用订阅线路。登录回调只在 `127.0.0.1:18766` 接收，凭据在当前用户的 DPAPI 凭据库中保存。订阅网关拥有单独的 AppContainer，通过管道向管理进程请求限定的 HTTPS 连接。订阅不可用时暂停生成回复。要改用付费接口，请停止工作台并重新运行设置命令。
 
-Windows 工作台会标明暂不支持工具工坊、自我更新、手机访问和特殊图片格式。
+Windows 工作台会标明暂不支持工具工坊、自我更新、手机访问、JP2 和动图多帧预览。
+
+## 图片和视频
+
+安装包带有 Windows SDK 构建的小型解码程序，不需要额外的 Python 包。解码器在单独的 AppContainer 里运行，只收到要转换的字节，没有聊天目录和网络权限。TIFF 用 Windows Imaging Component 转成 JPEG。HEIC 和 AVIF 由系统上可用的 Windows 解码器处理，缺少系统扩展时无法预览。标准安装没有 JP2 解码器。
+
+支持的 MP4 等视频通过 Windows Media Foundation 取开头、中段和结尾附近的三张静帧供模型查看。Windows 需要相应的系统媒体功能和解码器。一次最多送入 24 MiB，不处理声音，也不提供 Windows 上的动图多帧拼图。测试使用合成的 TIFF 和 MP4，检查实际安装目录里的解码程序能在 AppContainer 中工作。
 
 ## 管理
 

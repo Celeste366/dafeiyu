@@ -10,6 +10,7 @@ from select import select
 import socket
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import time
 import unittest
 import zipfile
 
-from windows import distribution, lifecycle, package
+from windows import distribution, lifecycle, media, package, supervisor
 from test_local_connection import FIXTURE_PNG, websocket_read, websocket_send, websocket_upgrade
 
 
@@ -225,6 +226,31 @@ class NativeInstallation(unittest.TestCase):
         self.cli('install', self.initial, '--sha256', self.checksum, expected=1)
         self.assertEqual(list(self.root.iterdir()), [file])
         self.assertEqual(file.read_bytes(), b'foreign')
+
+    def test_installed_decoder_reads_a_synthetic_tiff_inside_appcontainer(self):
+        from luo.preview_image import _windows_jpegs
+        from windows.sandbox import AppContainer
+
+        # Little-endian TIFF, one grayscale pixel, no metadata.
+        tags = [(256, 4, 1), (257, 4, 1), (258, 3, 8), (259, 3, 1), (262, 3, 1),
+                (273, 4, 122), (277, 3, 1), (278, 4, 1), (279, 4, 1)]
+        tiff = (b'II*\0\x08\0\0\0' + struct.pack('<H', len(tags))
+                + b''.join(struct.pack('<HHII', name, kind, 1, value) for name, kind, value in tags)
+                + bytes(4) + b'\x7f')
+        self.batch(self.bundle / 'Install-Dafeiyu.cmd', '--root', str(self.root))
+        release = self.root / 'releases' / '1.0.0'
+        decoder = release / 'runtime' / 'media' / 'decode.exe'
+        with AppContainer() as container:
+            supervisor.grant_read(release, container.sid_string())
+            pictures = _windows_jpegs(media.convert(container, decoder, 'still', tiff))
+            self.assertEqual(len(pictures), 1)
+            self.assertEqual(media.convert(container, decoder, 'still', bytes(128)), b'')
+            video = (Path(__file__).parent / 'fixtures' / 'synthetic.mp4').read_bytes()
+            film = media.convert(container, decoder, 'video', video)
+            self.assertEqual(int.from_bytes(film[:4], 'big'), 2)
+            frames = _windows_jpegs(film[4:])
+            self.assertEqual(len(frames), 3)
+            self.assertGreater(len(set(frames)), 1)
 
     def test_installed_workbench_replies_and_completes_the_lifecycle(self):
         saw_image = []
