@@ -164,7 +164,7 @@ class Containers(unittest.TestCase):
                     self.assertEqual(preview.film(data,2),[])
                 self.assertEqual(len(logs.records),1)
                 self.assertNotRegex(logs.records[0].getMessage(),r'sensitive|\d|https?')
-            self.assertEqual(run.call_count,1)
+            self.assertEqual(run.call_count,int(preview.native.IMAGE_TOOLS))
 
     @unittest.skipUnless(_MAC,'requires JXA')
     def test_timeout_kills_child_and_recovers_finished_sheet(self):
