@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from luo import liveconfig, macos_link
+from luo import liveconfig, macos_link, studio
 from mac import fence, links, manager
 
 
@@ -137,6 +137,8 @@ class LinksConfig(unittest.TestCase):
             self.assertEqual(links.find_node(), '/path/node')
             self.assertEqual([c.kwargs['path'] for c in which.call_args_list],
                              ['/opt/homebrew/bin','/usr/local/bin','/usr/bin',os.environ['PATH']])
+        if studio.fenced():
+            self.skipTest('the fence answers that no new program may be started')
         node = self.root / 'custom node'
         node.touch(mode=0o700)
         self.write(dict(self.config, node=str(node)))

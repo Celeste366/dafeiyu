@@ -4,11 +4,10 @@ import hashlib
 import hmac
 import os
 import secrets
-import sqlite3
 import stat
 from contextlib import closing
 from platforms import native
-from . import owner as owner_info
+from . import storage, owner as owner_info
 from . import biography, localtime, relationships, rhythm
 import re
 import time
@@ -223,7 +222,7 @@ class Directory:
         matches={mid:(ids.get(k,''),ts,body) for mid,k,ts,body in local}
         path=self.base/'search.sqlite'
         if path.is_file() and not path.is_symlink() and native.private_permissions(path):
-            with closing(sqlite3.connect(path.as_uri()+'?immutable=1&mode=ro',uri=True)) as archive:
+            with closing(storage.connect(path.as_uri()+'?immutable=1&mode=ro',uri=True)) as archive:
                 archive.execute('PRAGMA trusted_schema=OFF')
                 archive.execute('PRAGMA query_only=ON')
                 if archive.execute('SELECT bot FROM source').fetchone()==(self.bot,):

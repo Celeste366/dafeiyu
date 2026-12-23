@@ -1,6 +1,6 @@
 # Windows 1.1 原生适配
 
-Windows 适配在 `codex/windows-native-port`。共享平台层在 `platform-base`。两条分支分别提交指向 `main` 的草稿 PR。
+这是测试版。自动检查都在 GitHub 的 Windows Server 2025 上跑，还没有在 Windows 10 或 11 的真实电脑上验收。后续改动请从最新的 `main` 开新分支。
 
 ## 安装和首次设置
 
@@ -33,6 +33,6 @@ $manager = "$env:LOCALAPPDATA\Dafeiyu\Manage-Dafeiyu.cmd"
 
 ## 验收环境
 
-GitHub 托管检查用 Windows Server 2025。原生测试使用临时安装目录和合成账号，在真实工作台与假的 OneBot、假的模型之间测试往返，并检查安装、停止、重启、升级、回退和卸载。隔离用例检查 AppContainer 的文件、网络和进程边界，也检查工作台与工具各自的资源限制。实际通过情况以草稿 PR 对应提交的检查结果为准。
+GitHub 托管检查用 Windows Server 2025。原生测试使用临时安装目录和合成账号，在真实工作台与假的 OneBot、假的模型之间测试往返，并检查安装、停止、重启、升级、回退和卸载。隔离用例检查 AppContainer 的文件、网络和进程边界，也检查工作台与工具各自的资源限制。实际通过情况以对应提交的检查结果为准。
 
 Windows 10 22H2 x64 和 Windows 11 的桌面兼容性需在实际设备上验收。

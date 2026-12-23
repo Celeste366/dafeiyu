@@ -3,7 +3,7 @@ from contextlib import closing
 from itertools import islice
 import sqlite3
 import time
-from . import directory,qq,qq_media
+from . import storage, directory,qq,qq_media
 
 MARK='[图片未读取]'
 
@@ -83,7 +83,7 @@ def worker(app):
         now=int(time.time())
         attempts={k:v for k,v in attempts.items() if v[0]>now-3600}
         try:
-            with closing(sqlite3.connect(app.path,timeout=1)) as db:
+            with closing(storage.connect(app.path,timeout=1)) as db:
                 for room in app.rooms:
                     if app.manual['mediaPaused']:break
                     if not app.live_allowed(room):continue

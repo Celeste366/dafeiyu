@@ -6,11 +6,10 @@ import json
 import queue
 import random
 import re
-import sqlite3
 import threading
 from types import SimpleNamespace
 
-from . import owner as owner_info
+from . import storage, owner as owner_info
 from . import bili_card, cards, extensions, limits, localtime, mate, model, names, onebot, pacing, rhythm, scene, timeline, turns, video, voice
 from . import private_inbox as base
 from .quote import request_quote
@@ -630,7 +629,7 @@ class Turn:
 
     def _search(self, j, q):
         path = self.app.home / ('private-'+self.box.bot+'.sqlite')
-        with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
+        with closing(storage.connect(path.as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
             return self.box._search(j, q, db=db, zone=self.zone)
 
     def _collect(self, need):

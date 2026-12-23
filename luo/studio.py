@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from platforms import native
 from platforms.base import atomic_write
-from . import owner as owner_info
+from . import storage, owner as owner_info
 from .loopback import ThreadingHTTPServer
 from . import outside
 from . import forge, snow_tools, research, recall, controls, biography, moderation, evolution, media_repair, preview_image, private_inbox, room_context, public_feed, directory as presentation, emoji_library, liveconfig, live, onebot, discovery, events, memory, rhythm, voice, voice_lines, stickers, carry_closeness
@@ -130,7 +130,7 @@ def validate_settings(current,patch):
         # Operators can use the checked built-in sources without typing RSS addresses.
         day=s['schedule']
         check(type(day) is list and 1<=len(day)<=16)
-        with closing(sqlite3.connect(':memory:')) as db:
+        with closing(storage.connect(':memory:')) as db:
             rhythm.set_schedule(db,day)
         s['schedule']=sorted(day)
     except (TypeError,ValueError):
@@ -290,7 +290,7 @@ def _conn(path):
     # The client meter is used from the UI and the model worker. Do not
     # share cached cursors across those threads while network calls are active.
     native.prepare_database(path)
-    db=sqlite3.connect(path,check_same_thread=False,cached_statements=0)
+    db=storage.connect(path,check_same_thread=False,cached_statements=0)
     native.enforce_private_path(path)
     db.execute('PRAGMA busy_timeout=4000')
     return db
@@ -905,7 +905,7 @@ class Studio:
 
     def moderation_state(self,room,uid):
         if room not in self.rooms or not self.live_allowed(room):return {}
-        with closing(sqlite3.connect(self.path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        with closing(storage.connect(self.path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
             return rhythm.state(db,room,uid,int(time.time()),self.settings['timezone'],self.online_until)
 
     def _status(self,state):
@@ -941,7 +941,7 @@ class Studio:
             if not sources or self.paused or not self.transport.connected:
                 continue
             try:
-                with closing(sqlite3.connect(self.path,timeout=2)) as db, db:
+                with closing(storage.connect(self.path,timeout=2)) as db, db:
                     self.feed_state=discovery.tick(db,int(time.time()),sources)
             except (sqlite3.Error,ValueError,OSError):
                 self.feed_state={'state':'failed'}

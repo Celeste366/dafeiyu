@@ -44,6 +44,18 @@ class TempRoot(unittest.TestCase):
 
 
 class Controls(TempRoot):
+    def test_every_shipped_test_loads_from_the_installed_files(self):
+        # Her own changes are tested in this layout, which has no bench/, docs/ or scripts/.
+        tree = self.base / 'installed'
+        for rel in self.m.contents(APP):
+            (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(APP / rel, tree / rel)
+        code = ("import unittest; loader = unittest.TestLoader(); "
+                "loader.discover('tests', 'test_*.py'); print('\\n'.join(loader.errors))")
+        done = subprocess.run([sys.executable, '-B', '-c', code], cwd=tree, capture_output=True, text=True, timeout=60,
+                              env={**os.environ, 'PYTHONPATH': os.pathsep.join((str(tree), str(tree / 'tests')))})
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, ''), done.stderr)
+
     def test_a_program_entering_another_sandbox_is_not_taken_for_ours(self):
         class Sandbox:
             """Open until the first question was answered, then inside a sandbox with its own mark."""
@@ -334,6 +346,24 @@ try: socket.create_connection(('127.0.0.1',int(sys.argv[1])),2)
 except PermissionError: sys.exit(0)
 sys.exit(1)
 """, str(port)], self.tmp, self.tmp)
+
+    def test_larger_statements_work_inside_the_fence(self):
+        self.run_profile(fence.app_profile(self.m.ROOT, APP), [sys.executable, '-B', '-c', """
+import sys
+from contextlib import closing
+from luo import storage
+with closing(storage.connect(sys.argv[1])) as db, db:
+    db.execute('CREATE TABLE a(x INTEGER PRIMARY KEY, y TEXT UNIQUE)')
+    db.execute('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20000) '
+               'INSERT INTO a SELECT i, hex(randomblob(100)) FROM n')
+    db.execute("UPDATE a SET y=y||'z'")
+    assert db.execute('SELECT count(*) FROM (SELECT y FROM a ORDER BY y||x LIMIT -1 OFFSET 1)').fetchone() == (19999,)
+""", str(self.tmp / 'large.sqlite')], APP, self.tmp)
+
+    def test_every_database_is_opened_for_the_fence(self):
+        for file in (APP / 'luo').glob('*.py'):
+            if file.name != 'storage.py':
+                self.assertNotRegex(file.read_text('utf8'), r'sqlite3\.connect\(|sqlite3 import.*connect', file.name)
 
     def test_app_graphics_and_import(self):
         self.run_profile(fence.app_profile(self.m.ROOT, APP), [sys.executable, '-B', '-c', '''

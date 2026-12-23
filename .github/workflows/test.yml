@@ -41,6 +41,8 @@ jobs:
             PYTHONPATH=.:tests python3 -B -m unittest "$n" > /tmp/out 2>&1 || { echo "::error::$n"; tail -200 /tmp/out; failed=1; }
           done
           exit $failed
+      - name: The installed files, inside the fence
+        run: python3 -B tests/run_installed.py
       - name: Workbench and gateway
         run: |
           chmod -R go-rwx web tests

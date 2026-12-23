@@ -222,7 +222,9 @@ class PrivateMedia(unittest.TestCase):
             yield dict(status='ok',retcode=0,echo=sent[-1]['echo'],data=dict(base64=PNG))
             worker.join(1)
             self.assertFalse(worker.is_alive())
-        with patch.object(bridge,'_handshake',return_value=None),patch.object(bridge,'_events',side_effect=packets):
+        # A refresh of the face list after login would pass for the request this test waits for.
+        with patch.object(bridge,'_handshake',return_value=None),patch.object(bridge,'_events',side_effect=packets), \
+                patch.object(onebot.qq_faces,'stale',return_value=False):
             self.transport._read(self.wire)
         self.assertEqual(result,[PIXELS])
 

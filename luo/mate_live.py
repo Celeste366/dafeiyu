@@ -6,12 +6,11 @@ from dataclasses import dataclass, field, replace
 from itertools import islice
 import json
 import random
-import sqlite3
 import re
 import time
 from types import SimpleNamespace
 
-from . import owner as owner_info
+from . import storage, owner as owner_info
 from . import (attention, bili_card, cards, chat_style, curiosity, directory, extensions, live, localtime,
                mate, memory, model, names, person, public_feed, qq, qq_faces, qq_policy,
                recall, rhythm, scene, stickers, timeline as transcript, tone, turns, video, voice)
@@ -177,7 +176,7 @@ class MateLive:
         self.live, self.app, self.db = owner, owner.app, db
         # Dashboard snapshots can pin an older WAL view. Guards always need
         # the newest committed pause, even from the card builder thread.
-        self.reader = sqlite3.connect(owner.path, check_same_thread=False, isolation_level=None)
+        self.reader = storage.connect(owner.path, check_same_thread=False, isolation_level=None)
         self.reader.execute('PRAGMA query_only=ON')
         self.rng = random.Random()
         self.attention = attention.Attention(owner.rooms, rng=self.rng,

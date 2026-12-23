@@ -1,9 +1,9 @@
 """Local tool development. The model supplies a function, never a file path or a command.
 A single atomic journal contains the tested sources, test vectors and active revision IDs.
 """
-import hashlib, json, os, re, secrets, sqlite3, threading, time
+import hashlib, json, os, re, secrets, threading, time
 from contextlib import closing
-from . import owner as owner_info
+from . import storage, owner as owner_info
 from . import qq_policy as policy,repair_cycle,emoji_library, tool_runtime, liveconfig, extensions, open_lab
 from .model import ModelError, _day
 
@@ -327,7 +327,7 @@ class Forge(extensions.Extensions):
             if origin!=self._scope(r,''):continue
             if not a.live_allowed(r):return False
             if not hasattr(a,'path'):return True
-            with closing(sqlite3.connect(a.path.as_uri()+'?mode=ro',uri=True,timeout=.3)) as db:
+            with closing(storage.connect(a.path.as_uri()+'?mode=ro',uri=True,timeout=.3)) as db:
                 for table in ('style_state','lesson_state'):
                     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
                         row=db.execute('SELECT mode FROM '+table+' WHERE room=?',(r,)).fetchone()

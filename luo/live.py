@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import time
 
-from . import bili_card, commands, conversation_flow, member_details, bridge, curiosity, events, learning, limits, localtime, media_repair, memory, onebot, pacing, qq, qq_media, rhythm, turns
+from . import storage, bili_card, commands, conversation_flow, member_details, bridge, curiosity, events, learning, limits, localtime, media_repair, memory, onebot, pacing, qq, qq_media, rhythm, turns
 from .model import ModelError
 from .engine import Config
 
@@ -275,11 +275,11 @@ class Live:
         self.mate = None
         self._inbox_count = 0
         self._thread = threading.Thread(target=self._worker, name='qq-inbox', daemon=True)
-        with closing(sqlite3.connect(db_path)) as db, db:
+        with closing(storage.connect(db_path)) as db, db:
             if db.execute('PRAGMA journal_mode=WAL').fetchone()[0] != 'wal':
                 raise ValueError('WAL file required')
             _init(db, self.bot)
-        self.reader = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None,
+        self.reader = storage.connect(db_path, check_same_thread=False, isolation_level=None,
                                       cached_statements=0)
         self.reader.execute('PRAGMA query_only=ON')
 
@@ -565,7 +565,7 @@ class Live:
 
     def _worker(self):
         try:
-            with closing(sqlite3.connect(self.path)) as db:
+            with closing(storage.connect(self.path)) as db:
                 db.execute('PRAGMA synchronous=FULL')
                 while (item := self._next(db)) is not None:
                     self._process(db, *item)

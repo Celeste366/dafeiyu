@@ -2,7 +2,7 @@
 from contextlib import closing, nullcontext
 import json,os,re,sqlite3,threading,time
 from platforms import native
-from . import cards, limits, localtime, memory, names, search_policy, topic_trace
+from . import storage, cards, limits, localtime, memory, names, search_policy, topic_trace
 from .agent_loop import Session
 from .member_details import _text
 
@@ -83,7 +83,7 @@ class Tools(Session):
     def connection(self):
         # Her own code asks through a helper thread. It gets a read-only connection.
         if self.room and threading.get_ident()==self.thread:return nullcontext(self.db)
-        return closing(sqlite3.connect(self.app.path.as_uri()+'?mode=ro',uri=True,timeout=1))
+        return closing(storage.connect(self.app.path.as_uri()+'?mode=ro',uri=True,timeout=1))
 
     def date(self,ts):
         stamp=localtime.local(ts,self.zone).strftime('%m-%d %H:%M')
@@ -167,7 +167,7 @@ class Tools(Session):
             try:
                 if (not native.private_path(path)
                     or path.parent.is_symlink() or any(os.path.lexists(str(path)+s) for s in ('-wal','-shm','-journal'))):raise ValueError()
-                with closing(sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)) as arc:
+                with closing(storage.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)) as arc:
                     arc.execute('PRAGMA trusted_schema=OFF')
                     arc.execute('PRAGMA query_only=ON')
                     deadline=time.monotonic()+.45

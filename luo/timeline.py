@@ -2,7 +2,7 @@
 from contextlib import closing
 import hashlib,json,re,sqlite3,threading,time
 from itertools import islice
-from . import commands,qq,qq_faces,emoji_library,memory
+from . import storage, commands,qq,qq_faces,emoji_library,memory
 
 def safe(x,n=64):
     if not isinstance(x,str) or re.search(r'(?i)https?:|file:|base64|sk-|cookie|token|[\\/]|[\x00-\x1f]|\[cq:',x):return ''
@@ -55,7 +55,7 @@ class Timeline:
     def _redact(self,room=None,mid=None,ts=None):
         path=getattr(self.app,'path',None)
         if not path or not path.is_file():return
-        with closing(sqlite3.connect(path.as_uri()+'?mode=rw',uri=True,timeout=1)) as db,db:
+        with closing(storage.connect(path.as_uri()+'?mode=rw',uri=True,timeout=1)) as db,db:
             if db.execute('SELECT bot FROM owner WHERE id=1').fetchone()!=(self.app.bot,):return
             if room:
                 memory.withdraw(db,room,mid,ts)

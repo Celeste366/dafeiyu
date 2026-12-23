@@ -1,7 +1,8 @@
 """Resolve QQ read provenance on the host. Never infer a message's room from input params."""
 from contextlib import closing
 import re
-import sqlite3
+
+from . import storage
 
 
 MESSAGE_READS = frozenset({
@@ -90,7 +91,7 @@ class ReadAccess:
         path = getattr(self.app, 'path', None)
         if path:
             try:
-                with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
+                with closing(storage.connect(path.as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
                     if db.execute('SELECT bot FROM owner WHERE id=1').fetchone() == (self.app.bot,):
                         known.update(str(number(r)) for r, in db.execute('SELECT room FROM lines WHERE mid=?', (mid,)))
             except (AttributeError, OSError, sqlite3.Error):

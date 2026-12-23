@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from platforms import native
-from . import owner as owner_info
+from . import storage, owner as owner_info
 from . import agent_loop, bili_card, commands, research, bridge, limits, workshop_tools, onebot, qq, qq_faces, qq_media, turns, voice, emoji_library, controls, pacing
 from .quote import request_quote
 from . import localtime, person, rhythm, timeline, tone, names
@@ -159,7 +159,7 @@ class Inbox:
                 raise ValueError('私聊记录路径无效')
         finally:
             os.close(fd)
-        self.db = sqlite3.connect(path,check_same_thread=False,cached_statements=0)
+        self.db = storage.connect(path,check_same_thread=False,cached_statements=0)
         with self.db:
             self.db.execute('PRAGMA synchronous=FULL')
             self.db.execute("""CREATE TABLE IF NOT EXISTS inbox(
@@ -906,7 +906,7 @@ class Inbox:
         path = getattr(self.studio,'path',None)
         if path is not None:
             try:
-                with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+                with closing(storage.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
                     return rhythm.closeness(db,uid,now)
             except sqlite3.Error:
                 pass
@@ -916,7 +916,7 @@ class Inbox:
         path = getattr(self.studio,'path',None)
         if path is not None:
             try:
-                with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+                with closing(storage.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
                     db.execute('BEGIN')
                     labels = getattr(getattr(self.studio,'directory',None),'labels',dict)()
                     layer = person.shared(db,uid,getattr(self.studio,'rooms',()),labels)

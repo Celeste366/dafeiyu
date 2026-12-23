@@ -2,10 +2,9 @@
 from contextlib import closing
 import json
 import re
-import sqlite3
 import threading
 import time
-from . import bili_card, public_browse as media, events, emoji_library
+from . import storage, bili_card, public_browse as media, events, emoji_library
 
 class Feed:
     channels=media.CHANNELS
@@ -70,7 +69,7 @@ class Feed:
                         self.updated=now
                         self.state[k]='ok' if items else ('仅公开笔记链接' if k=='xiaohongshu' else 'empty')
                     if items:
-                        with closing(sqlite3.connect(self.app.path,timeout=1)) as db,db:
+                        with closing(storage.connect(self.app.path,timeout=1)) as db,db:
                             events.ingest(db,[dict(row,tags=[self.channels[k]]) for row in items],now)
                 except Exception:
                     with self.lock:self.state[k]='failed'

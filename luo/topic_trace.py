@@ -7,7 +7,7 @@ import sqlite3
 from platforms import native
 import time
 
-from . import cards, localtime
+from . import storage, cards, localtime
 from .group_memory import LABELS
 
 # Only literal labels and search terms leave this module. Never return a fragment
@@ -51,7 +51,7 @@ def _archived(path,bot,room,uid,start,end):
         if (not native.private_path(path) or path.parent.is_symlink()
                 or any(os.path.lexists(str(path)+part) for part in ('-wal','-shm','-journal'))):
             return
-        with closing(sqlite3.connect(path.absolute().as_uri()+'?immutable=1&mode=ro',uri=True)) as db:
+        with closing(storage.connect(path.absolute().as_uri()+'?immutable=1&mode=ro',uri=True)) as db:
             db.execute('PRAGMA trusted_schema=OFF')
             db.execute('PRAGMA query_only=ON')
             deadline=time.monotonic()+.5

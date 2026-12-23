@@ -9,7 +9,7 @@ import sqlite3
 import time
 
 from platforms import native
-from . import cards, localtime, owner as owner_info
+from . import storage, cards, localtime, owner as owner_info
 
 DAY=86400
 _JOB='开发工程师|软件开发工程师|游戏设计师|UI设计师|产品设计师|视频剪辑师|新媒体运营|文案|美术老师|大学老师|中学老师|导演|编剧|建筑师|建筑设计师|程序员|开发者|软件工程师|工程师|前端工程师|后端工程师|算法工程师|产品经理|项目经理|设计师|平面设计师|视觉设计师|UI设计师|插画师|画师|摄影师|剪辑师|动画师|老师|教师|编辑|运营|策划|游戏策划|游戏开发者|自由职业者|实习生|学生|大学生|研究生|博士生|上班族'
@@ -238,8 +238,8 @@ def replay(path,archive,bot,rooms,halt):
             return result
         meta=archive.stat()
         version=hashlib.sha256(f'v1:{meta.st_ino}:{meta.st_size}:{meta.st_mtime_ns}'.encode()).hexdigest()
-        with closing(sqlite3.connect(archive.as_uri()+'?immutable=1&mode=ro',uri=True)) as src, \
-             closing(sqlite3.connect(path.as_uri()+'?mode=rw',uri=True,timeout=1.5)) as db:
+        with closing(storage.connect(archive.as_uri()+'?immutable=1&mode=ro',uri=True)) as src, \
+             closing(storage.connect(path.as_uri()+'?mode=rw',uri=True,timeout=1.5)) as db:
             for conn in (src,db):
                 conn.execute('PRAGMA trusted_schema=OFF')
             src.execute('PRAGMA query_only=ON')

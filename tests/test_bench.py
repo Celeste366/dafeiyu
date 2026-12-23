@@ -15,7 +15,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+BENCH = Path(__file__).resolve().parents[1] / "bench"
+if not BENCH.is_dir():
+    raise unittest.SkipTest("bench/ is not shipped")
+sys.path.insert(0, str(BENCH))
 import gateway
 from proxy import Proxy, encode, serve
 import run_all
