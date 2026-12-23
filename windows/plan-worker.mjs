@@ -44,6 +44,7 @@ function start(files){
       return new Response(status===204||status===205||status===304?null:Buffer.from(body,'base64'),{status})
     }
   })
+  send({kind:'ready'})
 }
 
 function call({id,method,path,headers,body}){
@@ -96,6 +97,7 @@ try{
     if(size>MAX_FRAME)throw Error('oversized frame');
     if(tail.length)parts.push(tail);
   }
-}catch{
+}catch(error){
+  console.error(`Subscription worker stopped (${error?.code || error?.name || 'Error'})`);
   process.exitCode=1
 }

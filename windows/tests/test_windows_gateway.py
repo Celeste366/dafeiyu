@@ -105,7 +105,16 @@ class Gateway(unittest.TestCase):
                     reply = connection.getresponse()
                     return reply.status, reply.getheader('Location'), reply.read()
 
-            with gateway.serve(runtime, release, release, 'fixture-subscription', vault, log, grant_read=grant) as key:
+            @contextmanager
+            def start():
+                try:
+                    with gateway.serve(runtime, release, release, 'fixture-subscription', vault, log, grant_read=grant) as key:
+                        yield key
+                except OSError as error:
+                    log.seek(0)
+                    self.fail(f'{error}\n{log.read(4096).decode("utf-8", "replace")}')
+
+            with start() as key:
                 self.assertEqual(send('/health')[0], 403)
                 self.assertEqual(send('/auth/callback?state=invalid')[0], 400)
                 self.assertFalse(seen)
@@ -145,7 +154,7 @@ class Gateway(unittest.TestCase):
                 if sys.platform == 'win32':
                     self.assertNotIn(b'synthetic-refresh',(records / 'subscription.json.dpapi').read_bytes())
 
-            with gateway.serve(runtime, release, release, 'fixture-subscription', vault, log, grant_read=grant) as key:
+            with start() as key:
                 self.assertTrue(json.loads(send('/health',key=key)[2])['subscription'])
                 body = dict(model='gpt-6.1-terra',stream=False,max_tokens=1536,response_format={'type':'json_object'},
                             messages=[{'role':'system','content':'Synthetic only'},{'role':'user','content':'Fixture'}])

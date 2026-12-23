@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
@@ -89,6 +90,7 @@ class Pipe:
         self.next = 0
         self.calls = {}
         self.operations = threading.BoundedSemaphore(4)
+        self.started = Future()
         self.closed = False
 
     def send(self, message):
@@ -105,6 +107,9 @@ class Pipe:
                 if not line.endswith(b'\n') or len(line) > FRAME_LIMIT:
                     raise ValueError('oversized gateway frame')
                 message = json.loads(line)
+                if message == {'kind': 'ready'} and not self.started.done():
+                    self.started.set_result(True)
+                    continue
                 request_id = message['id']
                 if type(request_id) is not int or not 0 < request_id < 2**53:
                     raise ValueError('invalid gateway frame')
@@ -125,6 +130,8 @@ class Pipe:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             pass
         finally:
+            if not self.started.done():
+                self.started.set_result(False)
             with self.state:
                 self.closed = True
                 for future in self.calls.values():
@@ -262,7 +269,7 @@ def serve(node, folder, home, profile, vault, log, *, grant_read):
                 server.key, server.pipe = key, Pipe(source, target, vault)
                 server.slots = threading.BoundedSemaphore(8)
                 with container.start(node, ['--jitless', str(folder/'windows/plan-worker.mjs')],
-                                     directory=home, service=True, stdio=(calls, replies, log)):
+                                     directory=home, service=True, stdio=(calls, replies, log)) as (_, wait):
                     calls.close()
                     replies.close()
                     reader = threading.Thread(target=server.pipe.read, daemon=True)
@@ -273,6 +280,16 @@ def serve(node, folder, home, profile, vault, log, *, grant_read):
                         if value is not None:
                             files[name] = value
                     server.pipe.send(dict(kind='start', files=files))
+                    try:
+                        ready = server.pipe.started.result(timeout=8)
+                    except TimeoutError:
+                        ready = False
+                    if not ready:
+                        try:
+                            code = f'0x{wait(1) & 0xffffffff:08X}'
+                        except subprocess.TimeoutExpired:
+                            code = '等待就绪超时'
+                        raise OSError(f'订阅网关未能启动（{code}）')
                     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
                     server_thread.start()
                     try:
