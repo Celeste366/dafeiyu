@@ -42,6 +42,7 @@ export function createApp({api, phone = false, draw = () => {}, sleep = ms => ne
     app.draw();
   };
   app.workshop = async function workshop(open = '') {
+    if (app.S?.windowsUnavailable?.includes('工具工坊')) return;
     try { app.ws = await api('ws-state', open ? {open} : {}); app.wsError = ''; } catch (e) { app.wsError = e.message; }
     app.draw();
   };

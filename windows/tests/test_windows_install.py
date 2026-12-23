@@ -19,6 +19,7 @@ import unittest
 import zipfile
 
 from windows import distribution, lifecycle, media, package, supervisor
+from run_installed_windows import verify_installation
 from test_local_connection import FIXTURE_PNG, websocket_read, websocket_send, websocket_upgrade
 
 
@@ -226,6 +227,12 @@ class NativeInstallation(unittest.TestCase):
         self.cli('install', self.initial, '--sha256', self.checksum, expected=1)
         self.assertEqual(list(self.root.iterdir()), [file])
         self.assertEqual(file.read_bytes(), b'foreign')
+
+    def test_installed_suite_runs_without_network_or_a_checkout(self):
+        self.batch(self.bundle / 'Install-Dafeiyu.cmd', '--root', str(self.root))
+        code, result = verify_installation(lifecycle.Installation(self.root))
+        self.assertEqual(code, 0, result)
+        self.assertRegex(result, r'Ran \d+ tests?')
 
     def test_installed_decoder_reads_a_synthetic_tiff_inside_appcontainer(self):
         from luo.preview_image import _windows_jpegs

@@ -14,9 +14,12 @@ export default {
   title: '能力',
   enter: app => app.workshop(),
   view(app) {
+    if (app.S.windowsUnavailable?.includes('工具工坊')) {
+      return {title: '能力', body: html`<div class="page skills"><p class="quiet">Windows 暂不支持工具工坊。</p></div>`};
+    }
     const here = PARTS[app.route.part] ? app.route.part : 'active';
     return {title: '能力', tools: tabs(here, 'bar'), body: html`<div class="page skills" data-key="${here}">${tabs(here, 'top')}${PARTS[here][1](app)}</div>`};
   },
-  painted: app => { follow(app); },
+  painted: app => { if (!app.S.windowsUnavailable?.includes('工具工坊')) follow(app); },
   actions: {...jobActions, ...budgetActions, ...knownActions, ...grantActions, ...pastActions},
 };

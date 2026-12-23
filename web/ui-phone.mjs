@@ -97,9 +97,12 @@ function mac(app, p) {
 
 export default {
   title: '手机',
-  enter: app => quietly(app),
-  tick: (app, beat) => { if (beat % 2 === 0 && !app.ui.watching) quietly(app); },
+  enter: app => { if (!app.S.windowsUnavailable?.includes('手机访问')) quietly(app); },
+  tick: (app, beat) => { if (beat % 2 === 0 && !app.ui.watching && !app.S.windowsUnavailable?.includes('手机访问')) quietly(app); },
   view(app) {
+    if (app.S.windowsUnavailable?.includes('手机访问')) {
+      return {body: html`<div class="page phone"><p class="quiet">Windows 暂不支持手机访问。</p></div>`};
+    }
     const p = app.ui.phone;
     return {body: html`<div class="page phone">${p ? p.viewer === 'phone' ? here(app, p) : mac(app, p)
       : app.ui.failed ? group('', empty('无法获取手机访问状态', app.ui.failed, button('重试', 'phone-again'))) : waiting()}</div>`};

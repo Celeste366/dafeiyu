@@ -21,6 +21,8 @@ MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
 MAX_FILES = 4096
 REQUIRED = {'windows/worker.py', 'platforms/windows.py', 'luo/studio.py', 'web/index.html', 'LICENSE'}
+INSTALLED_TESTS = ('test_backup_route', 'test_image_reason', 'test_qq_clips')
+TEST_FILES = frozenset(f'tests/{name}.py' for name in INSTALLED_TESTS)
 DIGEST = re.compile(r'[0-9a-f]{64}')
 VERSION = re.compile(r'(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})')
 RESERVED = re.compile(r'(?i:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|(?:COM|LPT)[0-9¹²³])')
@@ -34,7 +36,7 @@ def version_parts(version):
 
 def included(name):
     return (
-        name in {'LICENSE', 'NOTICE.md', 'windows/plan-worker.mjs'}
+        name in {'LICENSE', 'NOTICE.md', 'windows/plan-worker.mjs'} or name in TEST_FILES
         or name.startswith(('luo/', 'web/', 'platforms/', 'runtime/'))
         or name.startswith('windows/') and name.count('/') == 1 and name.endswith('.py')
     ) and name != 'luo/_sdk_local.json' and not name.lower().endswith(('.secret', '.dpapi', '.pyc'))
