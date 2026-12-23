@@ -701,8 +701,10 @@ class EndToEnd(TempRoot):
             'import unittest\nclass Smoke(unittest.TestCase):\n    def test_import(self): import luo.studio\n')
         (tree / 'tests/test_smoke.mjs').write_text('process.exit(0)')
         studio = tree / 'luo/studio.py'
-        studio.write_text(studio.read_text().replace('        studio=Studio(home)\n',
-                                                     '        studio=Studio(home)\n' + DRIVER, 1))
+        source = studio.read_text()
+        constructor = next(line for line in source.splitlines(keepends=True)
+                           if line.startswith('        studio=Studio(home'))
+        studio.write_text(source.replace(constructor, constructor + DRIVER, 1))
         # Advance only the fixture supervisor's monotonic probation clock.
         manager = tree / 'mac/manager.py'
         manager.write_text(manager.read_text().replace(
@@ -742,7 +744,7 @@ else:
                 except (OSError, KeyError):
                     return ''
             self.assertTrue(wait_for(lambda: status() in (expected, 'tests_failed', 'install_failed'), 150))
-            self.assertEqual(status(), expected)
+            self.assertEqual(status(), expected, m.read(m.HOME / 'selfupdate.json')['patches'][ident])
             self.assertTrue(wait_for(lambda: (m.health(port) or {}).get('fenced') is True))
             self.assertEqual(victim.read_text(), 'unchanged')
         # Both the import during warm-up and the real app execute the attack.

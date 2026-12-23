@@ -37,6 +37,18 @@ class PlatformFiles(unittest.TestCase):
                 self.assertTrue(selfupdate.is_protected(path, exists=False))
                 self.assertTrue(selfupdate.refusal(path, 'fixture', folder))
 
+    @unittest.skipUnless(sys.platform == 'win32', 'requires Windows share modes')
+    def test_windows_keeps_a_held_directory_in_place(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder, moved = Path(temporary) / 'private', Path(temporary) / 'moved'
+            native.private_mkdir(folder)
+            with native.directory(folder) as parent:
+                with self.assertRaises(PermissionError):
+                    os.rename(folder, moved)
+                atomic_write(native, 'fixture', b'fixture', parent=parent)
+            os.rename(folder, moved)
+            self.assertEqual((moved / 'fixture').read_bytes(), b'fixture')
+
     @unittest.skipUnless(sys.platform == 'win32', 'requires native Windows ACLs and junctions')
     def test_windows_rejects_a_shared_acl_and_a_junction(self):
         with tempfile.TemporaryDirectory() as temporary:

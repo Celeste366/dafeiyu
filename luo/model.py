@@ -200,8 +200,9 @@ def _answer(result):
 class Model:
     """The caller owns transactions. Keep charge records even after a ModelError."""
 
-    def __init__(self, db: sqlite3.Connection, *, env=None):
+    def __init__(self, db: sqlite3.Connection, *, env=None, connect=None):
         self.db = db
+        self._connect = connect
         config = os.environ if env is None else env
         self.base = config.get('LUO_BASE_URL', '')
         self.allow_remote = config.get('LUO_ALLOW_REMOTE') == '1'
@@ -297,7 +298,14 @@ class Model:
             self.db.execute('UPDATE luo_model_usage SET cached_tokens=cached_tokens+? WHERE day=?', (cached, day))
 
     def _send(self, endpoint, body, timeout, limit=131072):
-        return _post(endpoint, self.key, body, timeout, limit)
+        if self._connect is None:
+            return _post(endpoint, self.key, body, timeout, limit)
+        scheme, host, port, _ = endpoint
+        client = http.client.HTTPSConnection if scheme == 'https' else http.client.HTTPConnection
+        connection = client(host, port=port, timeout=timeout)
+        # Reuse the normal HTTP client, including verified TLS and hostname handling.
+        connection._create_connection = self._connect
+        return _post(endpoint, self.key, body, timeout, limit, connection=connection)
 
     def generate(self, system: str, payload: dict, images: list[str], now: int) -> dict:
         day = _day(now)
@@ -356,7 +364,8 @@ def complete(client, system, text, *, max_output=DEV_MAX_OUTPUT, timeout=DEV_MAX
         else:
             # Messages shape: ClaudeModel returns (body, reserve).
             from . import anthropic
-            result = anthropic._post(clone.key, body, timeout)
+            options = {'connect': clone._connect} if clone._connect is not None else {}
+            result = anthropic._post(clone.key, body, timeout, **options)
             tokens = sum(anthropic._meter(result))
             if result.get('type') != 'message' or result.get('stop_reason') not in ('end_turn', 'max_tokens'):
                 raise ModelError('incomplete')

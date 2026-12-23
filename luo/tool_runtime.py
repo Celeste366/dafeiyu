@@ -4,6 +4,7 @@ Source becomes data for a closed set of AST visitors, never a Python code
 object. The host passes only source and test inputs to a fresh worker.
 """
 import ast
+from contextlib import contextmanager
 import json
 import math
 import operator
@@ -352,15 +353,93 @@ class _Machine:
 
 
 def _rss():
+    if sys.platform == 'win32':
+        return  # The Job Object enforces the private memory limit in the kernel.
     # Darwin rejects finite DATA/AS limits. The interpreter also limits every
     # container, allocation and arithmetic operation before a large expansion.
     unit=1 if sys.platform=='darwin' else 1024
     _require(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*unit<=96*1024*1024,_LIMIT)
 
 
+@contextmanager
+def _windows_job(process=None, *, kill_on_close=False, service=False):
+    import ctypes
+    from ctypes import wintypes
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [
+            ('PerProcessUserTimeLimit', ctypes.c_int64),
+            ('PerJobUserTimeLimit', ctypes.c_int64),
+            ('LimitFlags', wintypes.DWORD),
+            ('MinimumWorkingSetSize', ctypes.c_size_t),
+            ('MaximumWorkingSetSize', ctypes.c_size_t),
+            ('ActiveProcessLimit', wintypes.DWORD),
+            ('Affinity', ctypes.c_size_t),
+            ('PriorityClass', wintypes.DWORD),
+            ('SchedulingClass', wintypes.DWORD),
+        ]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [
+            ('BasicLimitInformation', BasicLimits),
+            ('IoInfo', ctypes.c_uint64 * 6),
+            ('ProcessMemoryLimit', ctypes.c_size_t),
+            ('JobMemoryLimit', ctypes.c_size_t),
+            ('PeakProcessMemoryUsed', ctypes.c_size_t),
+            ('PeakJobMemoryUsed', ctypes.c_size_t),
+        ]
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetCurrentProcess.argtypes = []
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+    ]
+    kernel.SetInformationJobObject.restype = wintypes.BOOL
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    limits = ExtendedLimits()
+    process_time_limit = 0x2
+    active_process_limit = 0x8
+    process_memory_limit = 0x100
+    limits.BasicLimitInformation.LimitFlags = (
+        active_process_limit | process_memory_limit
+    )
+    if not service:
+        limits.BasicLimitInformation.LimitFlags |= process_time_limit
+        limits.BasicLimitInformation.PerProcessUserTimeLimit = 20_000_000  # 2 seconds in 100 ns units
+    if kill_on_close:
+        limits.BasicLimitInformation.LimitFlags |= 0x2000
+    limits.BasicLimitInformation.ActiveProcessLimit = 1
+    limits.ProcessMemoryLimit = (512 if service else 96) * 1024 * 1024
+    job = kernel.CreateJobObjectW(None, None)
+    _require(job, _LIMIT)
+    try:
+        job_object_extended_limit_information = 9
+        _require(kernel.SetInformationJobObject(
+            job, job_object_extended_limit_information, ctypes.byref(limits), ctypes.sizeof(limits)
+        ), _LIMIT)
+        _require(kernel.AssignProcessToJobObject(job, process or kernel.GetCurrentProcess()), _LIMIT)
+        yield
+    finally:
+        # The kernel retains the job and its limits while the assigned worker runs.
+        kernel.CloseHandle(job)
+
+
+def _windows_limits():
+    with _windows_job():
+        pass
+
+
 def _limits():
     if sys.platform == 'win32':
-        raise RuntimeFault(_LIMIT)
+        _windows_limits()
+        return
     limits=[(resource.RLIMIT_CPU,2),(resource.RLIMIT_FSIZE,0),
             (resource.RLIMIT_CORE,0),(resource.RLIMIT_NOFILE,16)]
     if sys.platform!='darwin':
@@ -409,9 +488,14 @@ def _worker():
 def _batch(source,inputs):
     _validate(source,inputs)
     data=json.dumps([source,inputs],ensure_ascii=False,separators=(',',':')).encode('utf8')
+    # Windows needs SystemRoot for side-by-side assemblies. Keep all other
+    # parent environment variables out of the worker on every platform.
+    env = {}
+    if sys.platform == 'win32' and 'SystemRoot' in os.environ:
+        env['SystemRoot'] = os.environ['SystemRoot']
     try:
         completed=subprocess.run([sys.executable,'-I','-S','-B',os.path.abspath(__file__),'--worker'],
-             input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={},cwd='/',
+             input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,cwd=os.path.abspath(os.sep),
              close_fds=True,timeout=3,check=False)
     except subprocess.TimeoutExpired:
         raise RuntimeFault(_TIMEOUT) from None

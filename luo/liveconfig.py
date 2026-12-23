@@ -57,7 +57,7 @@ def exists_unchanged(home, plan):
         return False
 
 
-def _validate(doc):
+def _validate(doc, *, native_provider=False):
     _require(_FIELDS <= doc.keys() <= _FIELDS | {'aliases','access','owner_name','owner_pronoun'})
     owner_info.validate(doc.get('owner_name', owner_info.DEFAULT_NAME),
                         doc.get('owner_pronoun', owner_info.DEFAULT_PRONOUN))
@@ -76,7 +76,20 @@ def _validate(doc):
         _require(type(text) is str and text.strip()==text and text.isprintable()
                  and 1 <= len(text) <= 48)
     provider = doc['provider']
-    key = private._provider(provider)
+    if native_provider and isinstance(provider, dict) and provider.get('lane') == 'custom':
+        from urllib.parse import urlsplit
+        from . import api_profiles, public_reader
+
+        _require(provider.keys() == {'lane','consent','model','base','style','key'}
+                 and provider['consent'] is True and api_profiles.model_id(provider['model'])
+                 and provider['style'] in ('chat','responses','messages'))
+        base = api_profiles.base_url(provider['base'])
+        url = urlsplit(base)
+        _require(base == provider['base'] and url.scheme == 'https' and url.port is None
+                 and public_reader.valid_host(url.hostname))
+        key = private._reference(provider['key'], 'model.secret')
+    else:
+        key = private._provider(provider)
     if provider['lane'] in MODELS:
         _require(provider['model'] == MODELS[provider['lane']])
     access = private._reference(doc['access'],'snowluma.secret') if 'access' in doc else None
@@ -84,7 +97,7 @@ def _validate(doc):
     return key, access
 
 
-def _load(home, *, history, display):
+def _load(home, *, history, display, secret_reader=None):
     with _directory(home) as (fd, directory):
         try:
             files = [(_CONFIG,_stamp(fd,_CONFIG))]
@@ -96,7 +109,7 @@ def _load(home, *, history, display):
         if not doc['enabled']:
             return 'disabled', None
         # Validate every grant and endpoint before reading either secret.
-        key, access = _validate(doc)
+        key, access = _validate(doc, native_provider=secret_reader is not None)
         if display is not None:
             display.update(owner_name=doc.get('owner_name', owner_info.DEFAULT_NAME),
                            owner_pronoun=doc.get('owner_pronoun', owner_info.DEFAULT_PRONOUN))
@@ -111,15 +124,18 @@ def _load(home, *, history, display):
             return 'ready', plan
         try:
             for ref in (key,access):
-                if type(ref) is str:
+                if secret_reader is None and type(ref) is str:
                     files.append((ref,_stamp(fd,ref)))
         except (OSError, ValueError):
             raise private._Unavailable() from None
         p = doc['provider']
-        session = _Private(lane=p['lane'], model=p['model'], key=private._secret(fd,key))
-        if session['lane']=='local':
+        read = private._secret if secret_reader is None else secret_reader
+        session = _Private(lane=p['lane'], model=p['model'], key=read(fd,key))
+        if session['lane'] in ('local','custom'):
             session['base'] = p['base'].rstrip('/')
-        token = private._secret(fd,access)
+        if session['lane']=='custom':
+            session['style'] = p['style']
+        token = read(fd,access)
         _require(not token or token != session['key'])
         plan = _Private(bot=doc['bot'], owner=doc['owner'], rooms=doc['rooms'],
                         owner_name=doc.get('owner_name', owner_info.DEFAULT_NAME),
@@ -132,18 +148,18 @@ def _load(home, *, history, display):
     return 'ready', plan
 
 
-def _read(home, *, history, display=None):
+def _read(home, *, history, display=None, secret_reader=None):
     try:
-        return _load(home,history=history,display=display)
+        return _load(home,history=history,display=display,secret_reader=secret_reader)
     except private._Unavailable:
         return 'secret_unavailable', None
     except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
         return 'invalid', None
 
 
-def load(home, *, display=None):
+def load(home, *, display=None, secret_reader=None):
     """Return (state, plan or None). Ready means configured, not connected."""
-    return _read(home,history=False,display=display)
+    return _read(home,history=False,display=display,secret_reader=secret_reader)
 
 
 def history_binding(home):
