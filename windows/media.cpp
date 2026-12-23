@@ -114,15 +114,23 @@ static ComPtr<IMFSample> sample_at(IMFSourceReader* reader, LONGLONG tick) {
     time.vt = VT_I8;
     time.hVal.QuadPart = tick;
     check(reader->SetCurrentPosition(GUID_NULL, time));
+    ComPtr<IMFSample> nearest;
     for (unsigned attempt = 0; attempt < 60; ++attempt) {
         DWORD flags;
+        LONGLONG timestamp;
         ComPtr<IMFSample> sample;
-        check(reader->ReadSample(FirstVideo, 0, nullptr, &flags, nullptr, &sample));
-        if (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM |
-                     MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) break;
-        if (sample) return sample;
+        check(reader->ReadSample(FirstVideo, 0, nullptr, &flags, &timestamp, &sample));
+        if (flags & MF_SOURCE_READERF_ERROR) throw E_FAIL;
+        // A seek can first deliver a media-type change and samples before the
+        // requested timestamp. Keep reading up to the requested frame.
+        if (sample) {
+            nearest = sample;
+            if (timestamp >= tick) return sample;
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
     }
-    throw E_FAIL;
+    require(nearest.Get() != nullptr);
+    return nearest;
 }
 
 static void video_frame(IWICImagingFactory* factory, IMFSample* sample, UINT32 width, UINT32 height, LONG stride) {
@@ -176,17 +184,6 @@ static void video_frames(IWICImagingFactory* factory, IStream* stream) {
     check(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32));
     check(reader->SetCurrentMediaType(FirstVideo, nullptr, type.Get()));
 
-    type.Reset();
-    check(reader->GetCurrentMediaType(FirstVideo, &type));
-    UINT32 width, height, pitch;
-    check(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height));
-    require(width && height && width <= 4096 && height <= 4096 && uint64_t(width) * height <= 4'200'000);
-    LONG stride;
-    if (SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &pitch))) {
-        stride = LONG(pitch);
-    } else {
-        check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, width, &stride));
-    }
     PROPVARIANT duration{};
     check(reader->GetPresentationAttribute(MediaSource, MF_PD_DURATION, &duration));
     ULONGLONG ticks = duration.vt == VT_UI8 ? duration.uhVal.QuadPart : 0;
@@ -195,6 +192,20 @@ static void video_frames(IWICImagingFactory* factory, IStream* stream) {
     number(DWORD((ticks + 9'999'999) / 10'000'000));
     for (const unsigned position : {10, 50, 85}) {
         auto sample = sample_at(reader.Get(), LONGLONG(ticks * position / 100));
+        type.Reset();
+        check(reader->GetCurrentMediaType(FirstVideo, &type));
+        GUID format;
+        check(type->GetGUID(MF_MT_SUBTYPE, &format));
+        require(format == MFVideoFormat_RGB32);
+        UINT32 width, height, pitch;
+        check(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height));
+        require(width && height && width <= 4096 && height <= 4096 && uint64_t(width) * height <= 4'200'000);
+        LONG stride;
+        if (SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &pitch))) {
+            stride = LONG(pitch);
+        } else {
+            check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, width, &stride));
+        }
         video_frame(factory, sample.Get(), width, height, stride);
     }
 }
