@@ -19,6 +19,9 @@
 using Microsoft::WRL::ComPtr;
 constexpr DWORD MaxInput = 24 * 1024 * 1024;
 constexpr DWORD MaxJpeg = 1024 * 1024;
+constexpr DWORD FirstVideo = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+constexpr DWORD AllStreams = static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS);
+constexpr DWORD MediaSource = static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE);
 
 static void check(HRESULT result) {
     if (FAILED(result)) throw result;
@@ -114,7 +117,7 @@ static ComPtr<IMFSample> sample_at(IMFSourceReader* reader, LONGLONG tick) {
     for (unsigned attempt = 0; attempt < 60; ++attempt) {
         DWORD flags;
         ComPtr<IMFSample> sample;
-        check(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr, &sample));
+        check(reader->ReadSample(FirstVideo, 0, nullptr, &flags, nullptr, &sample));
         if (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM |
                      MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) break;
         if (sample) return sample;
@@ -151,21 +154,30 @@ static void video_frames(IWICImagingFactory* factory, IStream* stream) {
     ComPtr<IMFByteStream> inputBytes;
     check(MFCreateMFByteStreamOnStream(stream, &inputBytes));
     ComPtr<IMFAttributes> attributes;
-    check(MFCreateAttributes(&attributes, 2));
+    check(MFCreateAttributes(&attributes, 3));
     check(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE));
     check(attributes->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS, FALSE));
+    check(attributes->SetUINT32(MF_SOURCE_READER_DISABLE_DXVA, TRUE));
+    ComPtr<IMFSourceResolver> resolver;
+    check(MFCreateSourceResolver(&resolver));
+    MF_OBJECT_TYPE resolved;
+    ComPtr<IUnknown> object;
+    check(resolver->CreateObjectFromByteStream(inputBytes.Get(), L"fixture.mp4",
+        MF_RESOLUTION_MEDIASOURCE | MF_RESOLUTION_DISABLE_LOCAL_PLUGINS, nullptr, &resolved, &object));
+    ComPtr<IMFMediaSource> source;
+    check(object.As(&source));
     ComPtr<IMFSourceReader> reader;
-    check(MFCreateSourceReaderFromByteStream(inputBytes.Get(), attributes.Get(), &reader));
-    check(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE));
-    check(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE));
+    check(MFCreateSourceReaderFromMediaSource(source.Get(), attributes.Get(), &reader));
+    check(reader->SetStreamSelection(AllStreams, FALSE));
+    check(reader->SetStreamSelection(FirstVideo, TRUE));
     ComPtr<IMFMediaType> type;
     check(MFCreateMediaType(&type));
     check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
     check(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32));
-    check(reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, type.Get()));
+    check(reader->SetCurrentMediaType(FirstVideo, nullptr, type.Get()));
 
     type.Reset();
-    check(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type));
+    check(reader->GetCurrentMediaType(FirstVideo, &type));
     UINT32 width, height, pitch;
     check(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height));
     require(width && height && width <= 4096 && height <= 4096 && uint64_t(width) * height <= 4'200'000);
@@ -176,7 +188,7 @@ static void video_frames(IWICImagingFactory* factory, IStream* stream) {
         check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, width, &stride));
     }
     PROPVARIANT duration{};
-    check(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &duration));
+    check(reader->GetPresentationAttribute(MediaSource, MF_PD_DURATION, &duration));
     ULONGLONG ticks = duration.vt == VT_UI8 ? duration.uhVal.QuadPart : 0;
     PropVariantClear(&duration);
     require(ticks > 0 && ticks <= 3'600ULL * 10'000'000);
@@ -211,6 +223,8 @@ int wmain(int argc, wchar_t** argv) {
             throw E_INVALIDARG;
         }
         result = 0;
+    } catch (HRESULT failure) {
+        result = failure;
     } catch (...) {
         // Decoder inputs are untrusted. Do not include their contents in logs.
     }

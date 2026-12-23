@@ -247,6 +247,14 @@ class NativeInstallation(unittest.TestCase):
             self.assertEqual(media.convert(container, decoder, 'still', bytes(128)), b'')
             video = (Path(__file__).parent / 'fixtures' / 'synthetic.mp4').read_bytes()
             film = media.convert(container, decoder, 'video', video)
+            if not film:
+                with (tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as output,
+                      tempfile.TemporaryFile() as errors):
+                    source.write(video)
+                    source.seek(0)
+                    code = container.run(decoder, ['video'], directory=decoder.parent,
+                                         stdio=(source, output, errors))
+                self.fail(f'Installed Media Foundation decoder exited with 0x{code:08X}')
             self.assertEqual(int.from_bytes(film[:4], 'big'), 2)
             frames = _windows_jpegs(film[4:])
             self.assertEqual(len(frames), 3)
