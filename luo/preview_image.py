@@ -9,6 +9,7 @@ import subprocess
 import base64
 import re
 import os
+from platforms import native
 from . import qq
 
 MAX_FILE=32*1024*1024  # A photo straight from a phone, before it is made smaller.
@@ -66,12 +67,9 @@ def preview(blob):
             out=Path(folder)/'preview.jpg'
             src.write_bytes(blob)
             def run(*args):
-                return subprocess.run(['/usr/bin/sips',*args],check=True,timeout=10,capture_output=True,
-                                      env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder}).stdout
+                return native.image_command('still', *args, folder=folder, timeout=10).stdout
             if kind(blob) in ('avif','avifs'):
-                dimensions=subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',_SIZE,str(src)],
-                                          check=True,timeout=10,capture_output=True,
-                                          env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder}).stdout
+                dimensions=native.image_command('frames','-l','JavaScript','-e',_SIZE,str(src),folder=folder,timeout=10).stdout
                 w,h=json.loads(dimensions)
                 if type(w) is not int or type(h) is not int:return b''
             else:
@@ -149,8 +147,8 @@ def grid(data,seconds=_SECONDS):
         with tempfile.TemporaryDirectory(prefix='dfy-preview-') as folder:
             src,out=Path(folder)/'image',Path(folder)/'grid.jpg'
             src.write_bytes(data)
-            done=subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',_GRID,str(src),str(out),str(seconds-_SPARE)],
-                                check=True,timeout=seconds,capture_output=True,env={'PATH':'/usr/bin:/bin','HOME':folder,'TMPDIR':folder})
+            done=native.image_command('frames','-l','JavaScript','-e',_GRID,str(src),str(out),str(seconds-_SPARE),
+                                      folder=folder,timeout=seconds)
             cells=json.loads(done.stdout).get('cells')
             if not cells:return b''
             note=_MARK+str(int(cells)).encode()
