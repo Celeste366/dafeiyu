@@ -40,6 +40,7 @@ jobs:
                 esac
                 PYTHONPATH=.:tests python3 -B -m unittest "$n" || exit 1
               done
+              chmod -R go-rwx web tests
               for t in tests/test_*.mjs; do node "$t" || exit 1; done
             '
       - name: Smoke the runtime with Compose

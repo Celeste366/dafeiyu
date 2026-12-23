@@ -831,10 +831,11 @@ def run_tests(snapshot, work, cancelled=lambda: False, use_bwrap=False):
         node = shutil.which('node')
         if not node:
             return False, total, 1, '找不到 Node.js，无法完成前端测试。'
-        # Run Node tests in a fresh copy of snapshot so Python tests cannot taint them.
+        # Run Node tests in a fresh 0700 copy so plan.mjs passes its dir checks
+        # and Python tests cannot taint them.
         node_tree = work / 'node'
         shutil.copytree(snapshot, node_tree)
-        _chown_tree(node_tree, 10002, 10002, dir_mode=0o755, file_mode=0o644)
+        _chown_tree(node_tree, 10002, 10002, dir_mode=0o700, file_mode=0o600)
         node_scratch = work / 'node_scratch'
         node_scratch.mkdir(mode=0o700)
         _chown_tree(node_scratch, 10002, 10002, dir_mode=0o700, file_mode=0o600)
