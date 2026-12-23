@@ -59,6 +59,8 @@ def _valid_device(d):
 
 
 class Phones:
+    desktop = 'Mac'
+
     def __init__(self, home, port, *, look=network, clock=time.time):
         self.path = Path(home) / 'phones.json'
         self.port, self.look, self.clock = port, look, clock
@@ -168,13 +170,16 @@ class Phones:
             self._publish('away' if identity else 'offline')
             return
         try:
-            server = _Listener((ip, self.port), self, prefix)
+            server = self._listen(ip, prefix, identity)
             server.start()
         except (OSError, OverflowError, RuntimeError, ValueError, Problem):
             self._publish('busy')
             return
         self.listener = server
         self._publish('open')
+
+    def _listen(self, ip, prefix, identity):
+        return _Listener((ip, self.port), self, prefix)
 
     def close(self):
         self.stop.set()
@@ -206,7 +211,8 @@ class Phones:
         return dict(viewer='mac', on=self.on, state=self.state, address='http://'+host if host else '',
                     limit=_LIMIT, phones=devices, pairing=None if not pair else dict(
                         expires=pair['expires'], url=pair['url'], code=pair['code'],
-                        codeDead=pair['misses'] >= 5, qr=pair['qr']))
+                        codeDead=pair['misses'] >= 5, qr=pair['qr']),
+                    **({'desktop': self.desktop} if self.desktop != 'Mac' else {}))
 
     def mac(self, route, p):
         check(type(p) is dict)
@@ -223,7 +229,8 @@ class Phones:
                     self.epoch += 1
                     if not observed or not observed[2]:
                         self._apply(observed)
-                        raise Problem('无法识别当前 Wi-Fi，请稍后重试' if observed else '这台 Mac 未连接 Wi-Fi', 409)
+                        raise Problem('无法识别当前 Wi-Fi，请稍后重试' if observed else
+                                      f'这台 {self.desktop} 未连接 Wi-Fi', 409)
                     if self.on and observed[2] != self.trusted:
                         self._disconnect()
                         self._publish('away')
@@ -263,9 +270,9 @@ class Phones:
         check(type(value) is str and (field == 'secret' or re.fullmatch('[0-9]{6}', value)))
         with self.lock:
             pair = self._current_pairing()
-            check(pair and self.listener is listener, _EXPIRED, 410)
+            check(pair and self.listener is listener, _EXPIRED.replace('Mac', self.desktop), 410)
             if field == 'code':
-                check(pair['misses'] < 5, '输入错误次数过多，请在 Mac 上更新配对码', 429)
+                check(pair['misses'] < 5, f'输入错误次数过多，请在 {self.desktop} 上更新配对码', 429)
                 expected = pair['code']
             else:
                 expected = pair['url'].partition('#')[2]
@@ -335,14 +342,17 @@ class _Listener(socketserver.ThreadingMixIn, socketserver.TCPServer):
     request_queue_size = 32
 
     def __init__(self, address, phones, prefix):
+        self._configure(address, phones, prefix)
+        super().__init__(address, PhoneHandler)
+        self.host = '%s:%d' % self.server_address
+
+    def _configure(self, address, phones, prefix):
         ip = ipaddress.IPv4Address(address[0])
         check(not ip.is_unspecified)
         self.subnet = ipaddress.IPv4Network((ip, prefix), strict=False)
         self.phones, self.studio = phones, phones.app
         self.clients = {}
         self.gate = threading.Lock()
-        super().__init__(address, PhoneHandler)
-        self.host = '%s:%d' % self.server_address
 
     def start(self):
         self.worker = threading.Thread(target=self.serve_forever, args=(.05,), daemon=True)
@@ -487,7 +497,8 @@ class PhoneHandler(Handler):
         check(d, '请重新配对', 401)
         check(type(p) is dict)
         if route == 'phone-state':
-            return dict(viewer='phone', name=d['name'], added=d['added'], address='http://'+self._host())
+            return dict(viewer='phone', name=d['name'], added=d['added'], address='http://'+self._host(),
+                        **({'desktop': phones.desktop} if phones.desktop != 'Mac' else {}))
         if route == 'phone-leave':
             phones.leave(d)
             self._set_cookie('')

@@ -1,5 +1,5 @@
 """Start and inspect the installed workbench with no unsandboxed execution path."""
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 import json
@@ -162,6 +162,11 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
         port = listener.getsockname()[1]
         sid = container.sid_string()
         grant_read(folder, sid)
+        phones = None
+        if routes:
+            from .phone import Coordinator
+
+            phones = services.enter_context(closing(Coordinator()))
         decode = None
         if not probe and (folder / 'runtime' / 'media' / 'decode.exe').is_file():
             from . import media as native_media
@@ -205,7 +210,8 @@ def workbench(folder, installation, *, probe=False, port=8000, stop_requested=la
                             responses.flush()
                             serve_sockets(requests, responses, pid, routes, listener=listener,
                                           stopping=lambda: stopping.is_set() or stop_requested(),
-                                          http=network_http if routes else None, media=media, decode=decode)
+                                          http=network_http if routes else None, media=media, decode=decode,
+                                          phones=phones)
                         except (OSError, KeyError):
                             pass
                         finally:

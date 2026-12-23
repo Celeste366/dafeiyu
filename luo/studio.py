@@ -999,7 +999,7 @@ class Studio:
             code='changed'
         connected=bool(self.transport and self.transport.connected and code=='ready' and not readiness)
         details={} if self.native_runtime is None else {
-            'windowsUnavailable': ['工具工坊', '自我更新', '手机访问'] + (
+            'windowsUnavailable': ['工具工坊', '自我更新'] + ([] if self.phones else ['手机访问']) + (
                 ['JP2 和缺少系统解码器的 HEIC 或 AVIF', '动图多帧预览'] if native.IMAGE_TOOLS
                 else ['特殊图片格式', '视频画面']),
         }
@@ -1710,10 +1710,16 @@ def start(home,port,*,listener=None,native_runtime=None):
         early.join(5)
         srv.server_close()
         raise
-    if native_runtime is None:
+    if native_runtime is None or getattr(native_runtime, 'phones', None) is not None:
         try:
-            from .phones import Phones
-            studio.phones=Phones(home,port+3 if port else 0)
+            if native_runtime is None:
+                from .phones import Phones
+
+                studio.phones=Phones(home,port+3 if port else 0)
+            else:
+                from windows.phone_worker import WindowsPhones
+
+                studio.phones=WindowsPhones(home,native_runtime.phones)
             studio.phones.start(studio)
         except Exception:
             # LAN access is optional. The local console and readiness probe stay up.

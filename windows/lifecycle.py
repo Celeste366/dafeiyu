@@ -26,7 +26,7 @@ SHORTCUTS = ('Dafeiyu.lnk', 'Uninstall-Dafeiyu.lnk')
 BOOTSTRAP = (
     'windows/lifecycle.py', 'windows/package.py', 'windows/credentials.py',
     'windows/sandbox.py', 'windows/socket_broker.py', 'windows/supervisor.py', 'windows/gateway.py',
-    'windows/media.py',
+    'windows/media.py', 'windows/phone.py',
     'platforms/__init__.py', 'platforms/windows.py', 'platforms/base.py',
 )
 ENTRY = (b'from pathlib import Path\nimport sys\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n'

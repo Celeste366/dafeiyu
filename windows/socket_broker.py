@@ -9,7 +9,7 @@ import socket
 import threading
 
 
-_ROUTES = {'qq': b'Q', 'model': b'M', 'workbench': b'W', 'media': b'I', 'decode': b'D'}
+_ROUTES = {'qq': b'Q', 'model': b'M', 'workbench': b'W', 'media': b'I', 'decode': b'D', 'phone': b'P'}
 _MAX_SHARE = 4096
 _MAX_REPLY = 2 * 1024 * 1024
 _MAX_REQUEST = 4096
@@ -114,6 +114,13 @@ class SocketClient:
         with self._request(b'S') as (_, payload):
             return payload == b'1'
 
+    def phone(self, operation, value=None):
+        request = json.dumps([operation, value], ensure_ascii=True).encode('ascii')
+        with self._request(b'F', request, 7) as (_, payload):
+            if not payload:
+                raise ConnectionError('the supervisor refused the Wi-Fi request')
+            return json.loads(payload)
+
     def fetch(self, operation, value, timeout):
         request = json.dumps([operation, value, timeout], ensure_ascii=True).encode('ascii')
         if len(request) > _MAX_REQUEST:
@@ -160,7 +167,8 @@ def _connect(address):
     raise ConnectionError('no approved address accepted the connection')
 
 
-def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=None, http=None, media=(), decode=None):
+def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=None, http=None,
+                  media=(), decode=None, phones=None):
     """Keep each route's connection attempts independent and bound pending sockets."""
     addresses = {_ROUTES[name]: address for name, address in routes.items()}
     workbench = _ROUTES['workbench']
@@ -175,6 +183,7 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
     active = set()
     closed = False
     decoders = threading.BoundedSemaphore(1)
+    phone_commands = threading.BoundedSemaphore(2)
 
     def send(number, payload):
         with output:
@@ -240,6 +249,23 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
         finally:
             decoders.release()
 
+    def phone_command(number, argument):
+        try:
+            result = phones.command(*json.loads(argument))
+            send(number, json.dumps(result, ensure_ascii=True).encode('ascii'))
+        except (OSError, TypeError, ValueError):
+            send(number, b'')
+        finally:
+            phone_commands.release()
+
+    def phone_accept(number):
+        route = _ROUTES['phone']
+        try:
+            peer = phones.accept()
+        except OSError:
+            peer = None
+        connect(route, number, peer, None)
+
     in_flight = set()
     # Daemon dialers cannot keep the process alive if a system DNS call stalls.
     try:
@@ -265,6 +291,22 @@ def serve_sockets(requests, responses, pid, routes, *, listener=None, stopping=N
                         in_flight.add(number)
                 if allowed:
                     threading.Thread(target=fetch, args=(number, argument), daemon=True).start()
+                else:
+                    send(number, b'')
+                continue
+            if code == b'F':
+                if phones is not None and phone_commands.acquire(False):
+                    threading.Thread(target=phone_command, args=(number, argument), daemon=True).start()
+                else:
+                    send(number, b'')
+                continue
+            if code == _ROUTES['phone']:
+                with state:
+                    allowed = (phones is not None and not argument and code not in active and number not in pending)
+                    if allowed:
+                        active.add(code)
+                if allowed:
+                    threading.Thread(target=phone_accept, args=(number,), daemon=True).start()
                 else:
                     send(number, b'')
                 continue

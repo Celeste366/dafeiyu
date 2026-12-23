@@ -41,6 +41,7 @@ def main():
         model = staticmethod(client.connector('model', tuple(routes.get('model', ()))))
 
         gateway = gateway_link
+        phones = client if routes else None
 
         @staticmethod
         def secret(_directory, reference):
