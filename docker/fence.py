@@ -129,15 +129,25 @@ def bwrap_wrap(bwrap, *, workspace=None, writable_subdirs=(), network=True,
     return args
 
 
+def _is_zombie(pid_name):
+    try:
+        with open(f'/proc/{pid_name}/stat', 'rb') as handle:
+            raw = handle.read(256)
+        end = raw.rfind(b')')
+        return end != -1 and raw[end + 2:end + 3] == b'Z'
+    except OSError:
+        return True
+
+
 def sweep_uid(uid, rounds=5):
-    """Kill leftover processes of a dropped user (setsid escapees included)."""
+    """Kill leftover live processes of a dropped user (setsid escapees included)."""
     for _ in range(rounds):
         found = 0
         for name in os.listdir('/proc') if os.path.isdir('/proc') else []:
             if not name.isdigit() or int(name) == os.getpid():
                 continue
             try:
-                if os.stat(f'/proc/{name}').st_uid != uid:
+                if os.stat(f'/proc/{name}').st_uid != uid or _is_zombie(name):
                     continue
                 os.kill(int(name), signal.SIGKILL)
                 found += 1

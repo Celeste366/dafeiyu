@@ -234,7 +234,16 @@ print(json.dumps(res))
         )
         result, _out, err = self._run_workshop_python(code)
         self.assertEqual(result['exit'], 0, err)
-        leftovers = [p for p in os.listdir('/proc') if p.isdigit() and os.stat(f'/proc/{p}').st_uid == 10002]
+        from docker import fence as _fence
+        leftovers = []
+        for p in os.listdir('/proc'):
+            if not p.isdigit():
+                continue
+            try:
+                if os.stat(f'/proc/{p}').st_uid == 10002 and not _fence._is_zombie(p):
+                    leftovers.append(p)
+            except OSError:
+                continue
         self.assertEqual(leftovers, [])
 
     def test_03_media_uid_zero_data_access_and_decode(self):
@@ -271,13 +280,13 @@ print(json.dumps(res))
             webp = f / 'a.webp'
             mp4 = f / 'a.mp4'
             subprocess.run([FFMPEG, '-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x48', '-frames:v', '1', str(jpg)],
-                           capture_output=True, check=True, timeout=20)
+                           capture_output=True, check=True, timeout=60)
             subprocess.run([FFMPEG, '-y', '-f', 'lavfi', '-i', 'testsrc=s=64x48:r=4', '-t', '1', str(gif)],
-                           capture_output=True, check=True, timeout=20)
+                           capture_output=True, check=True, timeout=60)
             subprocess.run([FFMPEG, '-y', '-f', 'lavfi', '-i', 'testsrc=s=64x48:r=4', '-t', '1', str(webp)],
-                           capture_output=True, check=True, timeout=20)
+                           capture_output=True, check=True, timeout=60)
             subprocess.run([FFMPEG, '-y', '-f', 'lavfi', '-i', 'testsrc=s=64x48:r=8', '-t', '2', '-pix_fmt', 'yuv420p', str(mp4)],
-                           capture_output=True, check=True, timeout=20)
+                           capture_output=True, check=True, timeout=60)
 
             still = client.decode('still', jpg.read_bytes(), 15)
             self.assertEqual(still[4:7], b'\xff\xd8\xff')
@@ -479,6 +488,8 @@ print(json.dumps(res))
                 ))
                 chat = engine.Engine(db, cfg, planner)
                 chat.controls['writer'] = False
+                # Keep the synthetic bot awake regardless of wall-clock hour.
+                chat.online_until = time.time() + 3600
                 return chat
 
             worker = live.Live(SimpleNamespace(live_allowed=lambda room: room == '10', engine=make_engine),
