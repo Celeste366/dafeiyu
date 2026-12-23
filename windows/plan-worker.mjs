@@ -41,7 +41,9 @@ function start(files){
         url,method:opts.method||'GET',headers:opts.headers||{},
         body:opts.body instanceof URLSearchParams?opts.body.toString():opts.body||''
       },opts.signal);
-      return new Response(status===204||status===205||status===304?null:Buffer.from(body,'base64'),{status})
+      const bytes=Buffer.from(body,'base64');
+      // No Undici or WebAssembly is needed for the supervisor's pipe replies.
+      return {status,ok:status>=200&&status<300,body:[bytes],json:async()=>JSON.parse(bytes.toString('utf8'))}
     }
   })
   send({kind:'ready'})

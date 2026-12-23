@@ -1,6 +1,4 @@
 // Named compatible endpoints. The browser never passes an address or key with a chat request.
-import http from 'node:http';
-import https from 'node:https';
 import {lookup} from 'node:dns';
 import {isIP,BlockList} from 'node:net';
 import {createHash} from 'node:crypto';
@@ -56,15 +54,15 @@ export function keyFor(p,read){
     return bound.key
   }catch{return ''}
 }
-function send(p,path,key,body,signal){
+async function send(p,path,key,body,signal){
   const u=target(p.base);
   check(key);
+  const transport=u.protocol==='https:'?await import('node:https'):await import('node:http');
   const headers={'Content-Type':'application/json','Accept-Encoding':'identity',Accept:'application/json',
     ...(p.format==='anthropic'?{'x-api-key':key,'anthropic-version':'2023-06-01'}:{Authorization:'Bearer '+key})};
   const payload=body?Buffer.from(JSON.stringify(body)):null;
   if(payload)headers['Content-Length']=payload.length;
   return new Promise((resolve,reject)=>{
-    const transport=u.protocol==='https:'?https:http;
     const request=transport.request(p.base+path,{method:payload?'POST':'GET',headers,agent:false,lookup:resolvePublic,signal},async res=>{
       try{
         const status=res.statusCode;
