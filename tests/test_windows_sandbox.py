@@ -208,7 +208,7 @@ class NativeIsolation(unittest.TestCase):
         code = (
             'from http.server import BaseHTTPRequestHandler\n'
             'from queue import Queue\n'
-            'import runpy, sqlite3, sys, threading, time\n'
+            'import base64, runpy, sqlite3, sys, threading, time\n'
             'from types import SimpleNamespace\n'
             'sys.path.insert(0, ".")\n'
             'from pathlib import Path\n'
@@ -239,6 +239,8 @@ class NativeIsolation(unittest.TestCase):
             '    args = dict(group_id=10, file_id=upload["file"]["id"])\n'
             '    receipt = qq._admin_call("get_group_file_url", "10", args, lambda: True, extension=True)\n'
             '    assert receipt == {"url": "https://example.invalid/fixture.txt"}\n'
+            '    contents = qq._admin_call("get_file", "10", {"file": args["file_id"]}, lambda: True, extension=True)\n'
+            '    assert base64.b64decode(contents["base64"], validate=True) == b"fixture received\\n"\n'
             '    args = dict(group_id=10, file="base64://Zml4dHVyZQo=", name="fixture.txt")\n'
             '    assert qq._admin_call("upload_group_file", "10", args, lambda: True, extension=True) == {"file_id": "fixture-sent"}\n'
             'finally:\n'
@@ -314,6 +316,11 @@ class NativeIsolation(unittest.TestCase):
                         self.assertEqual(download['params'], {'group_id': 10, 'file_id': 'fixture-received'})
                         websocket_send(peer, dict(status='ok', retcode=0, echo=download['echo'],
                                                   data={'url': 'https://example.invalid/fixture.txt'}))
+                        contents = websocket_read(stream)
+                        self.assertEqual(contents['action'], 'get_file')
+                        self.assertEqual(contents['params'], {'file': 'fixture-received'})
+                        websocket_send(peer, dict(status='ok', retcode=0, echo=contents['echo'],
+                                                  data={'base64': 'Zml4dHVyZSByZWNlaXZlZAo='}))
                         upload = websocket_read(stream)
                         self.assertEqual(upload['action'], 'upload_group_file')
                         self.assertEqual(upload['params'], {'group_id': 10, 'file': 'base64://Zml4dHVyZQo=',
