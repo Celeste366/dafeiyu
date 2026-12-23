@@ -850,8 +850,10 @@ class MateLive:
                 packet = dict(signal=reply.signal,evidence=evidence,moderation=raw.get('moderation'),
                               category=raw.get('category'))
         with self.db:
-            if not t.look.optional and not t.relook and not t.found:
-                rhythm.interact(self.db,room,self._uid(room,t.peer),now,reply.signal or 'neutral')
+            uid = self._uid(room,t.peer)
+            if (not t.look.optional and not t.relook and not t.found
+                    and not cards.cleared(self.db,uid,self._line(room,t.mid).get('ts',now))):
+                rhythm.interact(self.db,room,uid,now,reply.signal or 'neutral')
             if packet:
                 e._moderate(admitted,t.peer,self._line(room,t.mid)['kind'],
                             packet,choices,live._now())

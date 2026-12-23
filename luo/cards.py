@@ -505,6 +505,11 @@ def pending(db, room, now, zone=localtime.DEFAULT):
     return count >= 30 and local >= cutoff and (last is None or last < cutoff.timestamp())
 
 
+def cleared(db, uid, ts):
+    """Was this said before the owner cleared the person? It may still have been waiting in a queue."""
+    return ts <= cutoffs(db).get(uid, -1)
+
+
 def cutoffs(db):
     try:
         return dict(db.execute("SELECT uid,ts FROM person_cutoff"))

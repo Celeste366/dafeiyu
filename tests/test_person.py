@@ -1228,6 +1228,20 @@ class Forget(unittest.TestCase):
                                        ORDER BY seq""").fetchall(), [('1',), ('2',)])
         self.assertEqual([r for r, _ in f.sent].count('20'), 2)
 
+    def test_a_message_waiting_since_before_the_clear_rebuilds_nothing(self):
+        for later in (0, 1):
+            with self.subTest(later=later):
+                f = self.group()
+                f.app.controls['background'] = True
+                f.script.append(dict(say=['收到']))
+                f.add('大肥鱼，我喜欢摄影', uid=UID, room='20')
+                person.forget_all(f.app, f.db, UID, int(f.now)-later)
+                f.drain()
+                self.assertEqual(f.texts(), ['收到'])
+                self.assertEqual(rhythm.closeness(f.db, UID, f.now) is not None, bool(later))
+                rows = biography.profile(f.db, '20', UID, int(f.now))['background']
+                self.assertEqual(bool(rows), bool(later))
+
     def test_forget_cancels_other_room_outbox_but_not_its_epoch(self):
         f = self.group()
         f.script.append(dict(say=['旧答案']))

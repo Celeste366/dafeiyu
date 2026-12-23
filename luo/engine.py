@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from . import voice_lines, threads, limits, workshop_tools, research, controls, recall, chat_style, biography, evolution, public_feed, emoji_library, directory, room_context, group_memory, events, memory, qq, rhythm, turns, tone, voice, learning, curiosity
+from . import voice_lines, threads, limits, workshop_tools, research, controls, recall, chat_style, biography, evolution, public_feed, cards, emoji_library, directory, room_context, group_memory, events, memory, qq, rhythm, turns, tone, voice, learning, curiosity
 from .memory import first
 from . import agent_loop, bili_card, writer
 from .model import Model, ModelError
@@ -302,7 +302,7 @@ class Engine:
             return quiet(route)
         if getattr(self,'local_media',False):
             directory.remember(db,room,mid,stamp,m['images'],uid,raw.get('_display',''))
-        if self.controls['background']:
+        if self.controls['background'] and not cards.cleared(db,uid,stamp):
             for row in flow or (m,):
                 biography.observe(db,room,uid,row['id'],row['direct_text'],now)
         if self.controls['collect'] and self.album and hasattr(self.album,'observe'):
