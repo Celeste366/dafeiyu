@@ -127,7 +127,8 @@ function run() {
     const w = Math.sqrt(data.length);
     const image = $.CIImage.imageWithBitmapDataBytesPerRowSizeFormatColorSpace(
         data, w, $.CGSizeMake(w, w), $.kCIFormatL8, $.CGColorSpaceCreateDeviceGray());
-    const detector = $.CIDetector.detectorOfTypeContextOptions($.CIDetectorTypeQRCode, $(), $());
+    const context = $.CIContext.contextWithOptions($({kCIContextUseSoftwareRenderer: true}));
+    const detector = $.CIDetector.detectorOfTypeContextOptions($.CIDetectorTypeQRCode, context, $());
     const codes = detector.featuresInImage(image);
     return codes.count ? ObjC.unwrap(codes.objectAtIndex(0).messageString) : '';
 }
@@ -155,8 +156,12 @@ class Code(unittest.TestCase):
         white = '0' * (n+8)
         rows = [white]*4 + ['0000'+row+'0000' for row in matrix] + [white]*4
         pixels = b''.join(b''.join((b'\0' if bit == '1' else b'\xff')*8 for bit in row)*8 for row in rows)
-        decoded = phones._run('/usr/bin/osascript', '-l', 'JavaScript', '-e', _DECODE, data=pixels, seconds=20)
-        self.assertEqual(decoded.strip(), text)
+        with tempfile.TemporaryDirectory(prefix='qr-decode-') as folder:
+            decoded = subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', _DECODE],
+                                     input=pixels, capture_output=True, timeout=20,
+                                     env={'PATH': '/usr/bin:/bin', 'HOME': folder, 'TMPDIR': folder})
+        self.assertEqual(decoded.returncode, 0, decoded.stderr.decode('utf-8', 'replace'))
+        self.assertEqual(decoded.stdout.decode('utf-8').strip(), text)
 
 LAN = ('127.0.0.1', 8, 'a'*32)
 OTHER = ('127.0.0.1', 8, 'b'*32)

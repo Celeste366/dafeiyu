@@ -33,17 +33,8 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Node
         run: brew list node >/dev/null 2>&1 || brew install node
-      - name: Python
-        id: source-python
-        run: |
-          failed=0
-          for t in tests/test_*.py; do
-            n=$(basename "$t" .py)
-            PYTHONPATH=.:tests python3 -B -m unittest "$n" > /tmp/out 2>&1 || { echo "::error::$n"; tail -200 /tmp/out; failed=1; }
-          done
-          exit $failed
       - name: The installed files, inside the fence
-        if: ${{ !cancelled() && steps.source-python.outcome != 'skipped' }}
+        id: installed
         run: |
           log="$RUNNER_TEMP/installed-tests.log"
           result=0
@@ -61,6 +52,15 @@ jobs:
           PY
             exit "$result"
           fi
+      - name: Python
+        if: ${{ !cancelled() && steps.installed.outcome != 'skipped' }}
+        run: |
+          failed=0
+          for t in tests/test_*.py; do
+            n=$(basename "$t" .py)
+            PYTHONPATH=.:tests python3 -B -m unittest "$n" > /tmp/out 2>&1 || { echo "::error::$n"; tail -200 /tmp/out; failed=1; }
+          done
+          exit $failed
       - name: Workbench and gateway
         run: |
           chmod -R go-rwx web tests
