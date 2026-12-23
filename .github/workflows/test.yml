@@ -34,6 +34,7 @@ jobs:
       - name: Node
         run: brew list node >/dev/null 2>&1 || brew install node
       - name: Python
+        id: source-python
         run: |
           failed=0
           for t in tests/test_*.py; do
@@ -42,7 +43,24 @@ jobs:
           done
           exit $failed
       - name: The installed files, inside the fence
-        run: python3 -B tests/run_installed.py
+        if: ${{ !cancelled() && steps.source-python.outcome != 'skipped' }}
+        run: |
+          log="$RUNNER_TEMP/installed-tests.log"
+          result=0
+          python3 -B tests/run_installed.py > "$log" 2>&1 || result=$?
+          cat "$log"
+          if [ "$result" -ne 0 ]; then
+            python3 - "$log" <<'PY'
+          from pathlib import Path
+          import sys
+
+          output = Path(sys.argv[1]).read_text(errors='replace')[-16000:]
+          for start in range(0, len(output), 2500):
+              chunk = output[start:start+2500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::error title=Installed macOS suite::'+chunk)
+          PY
+            exit "$result"
+          fi
       - name: Workbench and gateway
         run: |
           chmod -R go-rwx web tests
