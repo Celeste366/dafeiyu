@@ -4,6 +4,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import msvcrt
 import os
+import shutil
 from pathlib import Path, PureWindowsPath
 import stat
 
@@ -392,6 +393,14 @@ def decode_media(operation, data, seconds):
                 return _read(response, size) if 0 < size <= OUTPUT_LIMIT else b''
     except OSError:
         return b''
+
+
+def git_executable():
+    return shutil.which('git')
+
+
+def process_group_rss(pid):
+    return 0  # Windows supervisors terminate the job; there is no /proc tree to poll.
 
 
 def data_home():

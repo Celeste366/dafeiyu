@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
+import sys
 import threading
 
 from . import outside
@@ -24,6 +26,14 @@ def for_binding(home, session):
     else:
         _local.configure(home.parent)
         NODE = _local.NODE
+        if not NODE and sys.platform.startswith('linux'):
+            for candidate in ('/usr/bin/node', '/usr/local/bin/node'):
+                if os.access(candidate, os.X_OK):
+                    NODE = candidate
+                    break
+            else:
+                NODE = shutil.which('node')
+            _local.NODE = NODE
         compose = _local.REPO is not None
     LIVE = home
     bundled = session.get('base') == 'http://127.0.0.1:18766/v1'
