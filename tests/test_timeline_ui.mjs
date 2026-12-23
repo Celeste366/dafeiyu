@@ -68,7 +68,7 @@ await check('unsafe clip addresses', () => {
     for (const kind of ['video', 'audio']) {
       const html = render({...line, body: '[视频]', parts: [{kind, url}]});
       lacks(html, '<video', '<audio', url, 'onerror');
-      has(html, '暂时无法播放');
+      has(html, '无法播放');
     }
   }
 });
@@ -119,12 +119,12 @@ await check('a conversation: one face per run, one time per pause, honest delive
   assert.equal(count(html, /class="run mine"/g), 1);
   assert.equal(count(html, /class="stamp"/g), 2);
   has(html, '<b>昨天</b>', '<b>今天</b>');
-  assert.equal(count(html, /没发出去/g), 1);
+  assert.equal(count(html, /发送失败/g), 1);
   assert.equal(count(html, /class="state/g), 2);
   const keys = [...html.matchAll(/data-key="([^"]*)"/g)].map(m => m[1]);
   assert.equal(new Set(keys).size, keys.length);
   assert.equal(count(html, /data-do="person" data-arg="p1"/g), 3);
-  has(typing(), 'data-key="typing"', '她正在写');
+  has(typing(), 'data-key="typing"', '正在输入');
 });
 
 await check('private chats: same rules, and nobody is read before being opened', async () => {
@@ -138,7 +138,7 @@ await check('private chats: same rules, and nobody is read before being opened',
     if (route === 'private') return {contact, items, memories: []};
     throw Error('unexpected request ' + route);
   }});
-  app.S = {now: NOW, connected: true, settings: {timezone: ZONE}, rooms: [], controls: {mate: true}};
+  app.S = {now: NOW, connected: true, settings: {timezone: ZONE}, rooms: [], controls: {}};
   const open = async part => {
     Object.assign(app, {ui: {}, route: {page: 'private', part, rest: '', hash: part ? 'private/' + part : 'private'}});
     privately.enter(app, app.route);
@@ -157,7 +157,7 @@ await check('private chats: same rules, and nobody is read before being opened',
 const calls = [], asked = [];
 function openChat(current, ui = {}) {
   const app = createApp({now: () => NOW * 1000, api: async (route, body) => { calls.push([route, structuredClone(body)]); return app.reply?.(route, body) ?? {}; }});
-  app.S = {now: NOW, settings: {timezone: ZONE}, rooms: [{room: '100', alias: '示例群'}], controls: {mate: true},
+  app.S = {now: NOW, settings: {timezone: ZONE}, rooms: [{room: '100', alias: '示例群'}], controls: {},
     current: {room: '100', alias: '示例<群>', mode: 'auto', sent: 3, phase: 'idle', members: [], lines: [], looks: [], ...current}};
   Object.assign(app, {room: '100', route: {page: 'chat', part: '100', rest: ''}, ui});
   app.confirm = async question => { asked.push(question); return app.answer === true; };
@@ -169,31 +169,31 @@ const hers = {mid: 'h1', side: 'self', speaker: 'self', name: '大肥鱼', ts: N
 
 await check('why she said it: what she answered, what she saw, details in her time zone', () => {
   const html = side([line, hers], 'h1');
-  has(html, '她为什么这么说', '甲', 'class="quote"', clip, '一起看', '对方提到了她。', '4.3 秒', 'gpt-demo', '06:13:30', '接的话题', '&lt;事件&gt;');
+  has(html, '回复依据', '甲', 'class="quote"', clip, '一起看', '对方提到了她。', '4.3 秒', 'gpt-demo', '06:13:30', '话题：', '&lt;事件&gt;');
   lacks(html, '<事件>', 't3', 'aria-pressed');
   has(side([line, {...hers, cause: undefined, trigger: 'm1'}], 'h1'), '一起看');
-  has(side([line, {...hers, basis: [], kind: 'history'}], 'h1'), '从旧版导入');
-  has(side([line, {...hers, status: 'failed', reason: 'transport'}], 'h1'), '没发出去', '没连上 QQ');
-  has(side([line, {...hers, status: 'unknown'}], 'h1'), '不确定群里看不看得到');
-  has(side([line], 'gone'), '已经不在记录里');
+  has(side([line, {...hers, basis: [], kind: 'history'}], 'h1'), '导入的历史消息');
+  has(side([line, {...hers, status: 'failed', reason: 'transport'}], 'h1'), '发送失败', '未连接 QQ');
+  has(side([line, {...hers, status: 'unknown'}], 'h1'), '无法确认是否送达');
+  has(side([line], 'gone'), '找不到此消息');
 });
 
 await check('why she stayed quiet', () => {
   const looks = [{mid: 'm1', ts: NOW, said: false, notes: ['翻群 · 看了24行 · 3.1秒 · 没说']}];
-  has(side([line], 'm1', {looks}), '她看了，没说', '她自己翻群时看到的', '看了前面 24 条', '3.1 秒');
-  has(side([line, hers], 'm1', {looks: [{...looks[0], said: true}]}), '她看了，接了话');
-  has(side([line], 'm1'), '她没有因为这条说话');
-  assert.equal(count(chat.view(openChat({lines: [line, hers], looks})).body, /看了一眼，没说/g), 1);
-  lacks(chat.view(openChat({lines: [line], looks: [{...looks[0], said: true}]})).body, '看了一眼');
-  has(chat.view(openChat({lines: [line], phase: 'thinking'})).body, '她正在写');
+  has(side([line], 'm1', {looks}), '已阅读，未发言', '主动查看群聊', '阅读了 24 条消息', '3.1 秒');
+  has(side([line, hers], 'm1', {looks: [{...looks[0], said: true}]}), '已阅读并回复');
+  has(side([line], 'm1'), '未针对此消息发言');
+  assert.equal(count(chat.view(openChat({lines: [line, hers], looks})).body, /已阅读，未发言/g), 1);
+  lacks(chat.view(openChat({lines: [line], looks: [{...looks[0], said: true}]})).body, '已阅读');
+  has(chat.view(openChat({lines: [line], phase: 'thinking'})).body, '正在输入');
 });
 
 await check('notes read as sentences, internal steps stay out', () => {
   const told = {
-    '翻群 · 看了45行 · 6.0秒 · 说了': '她自己翻群时看到的，看了前面 45 条，想了 6.0 秒，说了。', '忍住没说 · 自评1分': '忍住没说，自己打了 1 分。',
-    '群聊主线 · t12 · 讨论放映计划': '接的话题：讨论放映计划。', '回看对话 · 示例群 · 近 6 小时 · 取到 30 条': '先用「回看对话」翻到 30 条。',
-    '自主搜索 · demo · 5 条来源 · 812ms': '上网搜了，看了 5 条结果。', '群友直接点名、提及或引用了大肥鱼': '群友直接点名、提及或引用了她。',
-    '未回复 · 本轮选择不接话': '未回复，这轮选择不接话。', '在约周末的拼图局。': '在约周末的拼图局。',
+    '翻群 · 看了45行 · 6.0秒 · 说了': '主动查看群聊，阅读了 45 条消息，用时 6.0 秒，说了。', '忍住没说 · 自评1分': '忍住没说，自评 1 分。',
+    '群聊主线 · t12 · 讨论放映计划': '话题：讨论放映计划。', '回看对话 · 示例群 · 近 6 小时 · 取到 30 条': '使用“回看对话”找到 30 条记录。',
+    '自主搜索 · demo · 5 条来源 · 812ms': '联网搜索，参考了 5 条结果。', '群友直接点名、提及或引用了大肥鱼': '群友直接点名、提及或引用了她。',
+    '未回复 · 本轮选择不接话': '未回复，本次选择不接话。', '在约周末的拼图局。': '在约周末的拼图局。',
   };
   for (const [note, words] of Object.entries(told)) assert.equal(plain(note), words);
   for (const note of ['整轮流程 · draft · 调用模型', 'writer · 未运行 · burst_peer', '语气 · 未重写 · 无', '检索策略 · 已预查回看对话', '触发原话「一起看」', '没有可核对的回复摘要。', '已发送，收到 QQ 消息回执。', 'burst_peer', '', null]) assert.equal(plain(note), '', note);
@@ -207,9 +207,9 @@ await check('a message without words still opens, and what did not load says so'
   lacks(String(content(only)), 'msg-info');
   try {
     broken.add(photo).add(clip);
-    has(render(only), '没有显示出来', `data-do="reload" data-arg="${photo}"`);
+    has(render(only), '无法显示', `data-do="reload" data-arg="${photo}"`);
     lacks(render(only), '<img');
-    has(render(clipOnly), '暂时无法播放', `data-do="reload" data-arg="${clip}"`);
+    has(render(clipOnly), '无法播放', `data-do="reload" data-arg="${clip}"`);
     lacks(render(clipOnly), '<video');
   } finally { broken.clear(); }
   has(render(clipOnly), '<video');
@@ -265,9 +265,9 @@ await check('a group that is gone or still loading', () => {
   const app = openChat({room: '200'});
   has(chat.view(app).body, '正在读取');
   app.route.part = '300';
-  has(chat.view(app).body, '这个群不在了');
+  has(chat.view(app).body, '找不到此群聊');
   app.S.current = null;
-  has(chat.view(app).body, '这个群不在了');
+  has(chat.view(app).body, '找不到此群聊');
 });
 
 if (failures.length) {

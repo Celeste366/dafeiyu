@@ -12,7 +12,6 @@ export function createApp({api, phone = false, draw = () => {}, sleep = ms => ne
     draw, api, phone, // phone: this page is open on a phone, where some steps are left to the Mac
     get zone() { return app.S?.settings?.timezone || 'Asia/Shanghai'; },
     get now() { return app.S?.now || now() / 1000; },
-    get mate() { return app.S?.controls?.mate === true; },
     /** 'settings.share', 'controls.stickers' or anything else in the state */
     get: path => at(app.S, path),
     note: key => app.notes.get(key) || {},
@@ -81,7 +80,7 @@ export function createApp({api, phone = false, draw = () => {}, sleep = ms => ne
         if (e.message.includes('设置已被更新') && waited < 2000) {
           app.S.controlVersion = (await api('state', {room: app.room})).controlVersion;
         } else if (!e.message.includes(BUSY) || waited >= 20000) throw e;
-        else { mark(key, {busy: true, wait: '等她说完这句就保存'}); await sleep(1000); }
+        else { mark(key, {busy: true, wait: '将在当前回复完成后保存'}); await sleep(1000); }
       }
     }
   }

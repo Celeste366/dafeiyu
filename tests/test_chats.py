@@ -305,7 +305,7 @@ class Owner(Home):
         save(self.policy, dict(json.loads(self.policy.read_text()), owner=EXTRA))
         name, pronoun = studio.owner_info.name, studio.owner_info.pronoun
         self.policy.chmod(0o644)
-        self.error(409, 'chat-owner', dict(name='小满', pronoun='她'), 'moderation-policy.json 读不了，先修好它才能换主人')
+        self.error(409, 'chat-owner', dict(name='小满', pronoun='她'), '无法读取 moderation-policy.json，请修复后再更换主人')
         self.app.updates.restart.assert_not_called()
         self.policy.chmod(0o600)
         self.assertEqual(self.post('chat-owner', name=name, pronoun=pronoun), dict(restarting=True))
@@ -313,7 +313,7 @@ class Owner(Home):
 
     def test_no_persona_with_the_new_name_before_the_restart(self):
         self.post('chat-owner', name='小满', pronoun='他')
-        self.error(409, 'settings', dict(patch=dict(persona='你叫大肥鱼，和小满很熟。')), '她正在重启，稍后再改')
+        self.error(409, 'settings', dict(patch=dict(persona='你叫大肥鱼，和小满很熟。')), '正在重新启动，请稍后再更改')
         self.close()
         self.assertEqual(self.open().july, OWNER)
 
@@ -362,7 +362,7 @@ class Groups(Home):
 
     def test_validate_noop_cache_and_expiry(self):
         before = self.live.stat()
-        self.error(400, 'chat-groups', dict(chosen=[]), '至少要留一个群')
+        self.error(400, 'chat-groups', dict(chosen=[]), '至少选择一个群聊')
         for bad in (NEW, [OLD]*2, [1], [True], ['01'], ['-1'], [{}], [''], [str(i+1) for i in range(129)]):
             self.error(400, 'chat-groups', dict(chosen=bad))
         for p in ({}, dict(kind='all'), dict(kind='friends', action='other')):
@@ -423,14 +423,14 @@ class Groups(Home):
             self.assertFalse(list(self.home.glob('.live.json.*')))
         restart.restart.assert_not_called()
         restart.restart.side_effect = OSError
-        self.error(409, 'chat-groups', dict(chosen=[NEW]), '群聊名单已保存，请手动重启')
+        self.error(409, 'chat-groups', dict(chosen=[NEW]), '群聊名单已保存，请手动重新启动')
         self.assertFalse(self.app.live_allowed(OLD))
 
     def test_not_while_a_new_release_is_watched(self):
         self.read()
         before = self.live.read_bytes()
         self.app.updates.on_probation.return_value = dict(patch_id='u1')
-        self.error(409, 'chat-groups', dict(chosen=[NEW]), '她刚换上新版本，还在观察，过 10 分钟再来换群')
+        self.error(409, 'chat-groups', dict(chosen=[NEW]), '正在检查新版本的运行情况，请在 10 分钟后再更改群聊')
         self.assertEqual(self.live.read_bytes(), before)
         self.assertTrue(self.app.live_allowed(OLD))
         self.app.updates.restart.assert_not_called()
@@ -498,11 +498,11 @@ class Groups(Home):
     def test_unavailable_and_partial(self):
         self.wire.closed = True
         for kind in ('groups','friends'):
-            self.error(409, 'chat-choices', dict(kind=kind), 'QQ 没连上，读不到名单')
+            self.error(409, 'chat-choices', dict(kind=kind), '未连接 QQ。请连接后重试。')
         self.qq.assert_not_called()
         self.wire.closed = False
         self.qq.side_effect = TimeoutError()
-        self.error(409, 'chat-choices', dict(kind='groups'), '没读到群列表，请稍后再试')
+        self.error(409, 'chat-choices', dict(kind='groups'), '无法载入群聊列表，请稍后重试')
         result = self.read_friends()
         self.assertTrue(result['partial'])
         self.assertEqual(len(result['friends']), 2)

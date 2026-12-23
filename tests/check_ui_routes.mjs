@@ -176,14 +176,14 @@ async function actions() {
     await card.locator('[data-change="todo-wide"]').check();
     await page.evaluate(() => app.refresh());
     assert(await card.locator('[data-change="todo-wide"]').isChecked(), 'the tick is still there after the page was drawn again');
-    await card.getByRole('button', {name: '一直允许'}).click();
+    await card.getByRole('button', {name: '始终允许'}).click();
     const [route, body] = await one();
     assert.equal(route, 'forge-qq-confirm'); assert.equal(body.allow, true); assert.equal(body.scope, 'all');
     await page.waitForFunction(n => document.querySelectorAll('.todo').length === n - 1, before);
   });
   await step('refuse an update', 'home', async () => {
     const card = page.locator('.todo[data-key^="patch-"]').first();
-    await card.getByRole('button', {name: '不行'}).click();
+    await card.getByRole('button', {name: '拒绝'}).click();
     const [route, body] = await one();
     assert.equal(route, 'ws-update-approve'); assert.equal(body.allow, false);
   });
@@ -226,7 +226,7 @@ async function actions() {
     await nothing();
   });
   await step('let a phone in, then show it out', 'settings/phone', async () => {
-    const power = page.getByRole('switch', {name: '让手机访问'}), shown = page.locator('.phone .qr');
+    const power = page.getByRole('switch', {name: '手机访问'}), shown = page.locator('.phone .qr');
     await power.click();
     await shown.waitFor();
     await idle();
@@ -246,33 +246,33 @@ async function actions() {
     await ask.getByRole('button', {name: '移除'}).click();
     await page.locator('[data-do="phone-remove"]').waitFor({state: 'detached'});
     await power.click();
-    await page.getByText('手机访问关着').waitFor();
+    await page.getByText('手机访问已关闭').waitFor();
     assert.deepEqual((await sent()).filter(([route]) => route !== 'phone-state'), [['phone-remove', {id: 'p0'}], ['phone-switch', {on: false}]]);
   });
   await step('choose groups together and people one by one', 'settings/chats', async () => {
-    const save = page.getByRole('button', {name: '保存', exact: true}), run = page.getByRole('switch', {name: '在「夜跑小分队」里聊'});
-    await page.getByText('QQ 没连上，读不到名单').waitFor();
+    const save = page.getByRole('button', {name: '保存', exact: true}), run = page.getByRole('switch', {name: '参与“夜跑小分队”'});
+    await page.getByText('未连接 QQ。请连接后重试。').waitFor();
     await page.evaluate(() => { window.localView.connected = true; });
-    await page.getByRole('button', {name: '再试一次'}).click();
+    await page.getByRole('button', {name: '重试'}).click();
     const calls = async () => (await sent()).filter(([route]) => route === 'chat-groups' || route === 'chat-friend');
     await run.click();
     await save.click();
     await ask.getByRole('button', {name: '取消'}).click();
     assert.deepEqual(await calls(), [], 'nothing is saved before a yes');
     await page.getByRole('radio', {name: '私聊'}).check({force: true});
-    const melon = page.getByRole('switch', {name: '回 蓝莓大王 的私聊'});
+    const melon = page.getByRole('switch', {name: '回复 蓝莓大王 的私聊'});
     await melon.focus();
     await page.keyboard.press('Space');
     await page.locator('.chats .said').filter({hasText: '已保存'}).waitFor();
     assert(!await melon.isChecked());
     assert(await melon.evaluate(el => el === document.activeElement), 'the keyboard stays on the switch');
-    assert(await page.getByRole('switch', {name: '回 小满 的私聊'}).isDisabled(), 'the owner always gets an answer');
+    assert(await page.getByRole('switch', {name: '回复 小满 的私聊'}).isDisabled(), 'the owner always gets an answer');
     assert.deepEqual(await calls(), [['chat-friend', {id: 'f1', on: false}]]);
     await page.getByRole('radio', {name: '群聊'}).check({force: true});
     assert(await run.isChecked(), 'the choice waits while looking at people');
     await save.click();
-    await ask.getByRole('button', {name: '保存并重启'}).click();
-    await page.getByText('正在重启').waitFor();
+    await ask.getByRole('button', {name: '保存并重新启动'}).click();
+    await page.getByText('正在重新启动').waitFor();
     const [[route, {chosen}]] = await calls();
     assert.equal(route, 'chat-groups'); assert(chosen.includes('90101'));
     await page.evaluate(() => { window.localView.connected = false; });
@@ -281,17 +281,17 @@ async function actions() {
     await page.evaluate(() => { window.localView.connected = true; });
     const calls = async () => (await sent()).filter(([route]) => route === 'chat-owner');
     await page.getByRole('button', {name: '更换'}).click();
-    await page.getByRole('button', {name: '换成别人'}).click();
+    await page.getByRole('button', {name: '更换主人'}).click();
     assert(await page.locator('#sheet .owner-pick h2').evaluate(el => el === document.activeElement), 'the keyboard follows');
-    await page.getByRole('searchbox', {name: '搜名字、昵称或尾号'}).fill('蓝莓');
+    await page.getByRole('searchbox', {name: '搜索备注、昵称或尾号'}).fill('蓝莓');
     await page.locator('#sheet .owner-list').getByRole('button').click();
-    assert.equal(await page.getByLabel('她怎么称呼').inputValue(), '蓝莓大王');
+    assert.equal(await page.getByLabel('称呼').inputValue(), '蓝莓大王');
     await page.getByRole('radio', {name: '他', exact: true}).check({force: true});
     await page.locator('#sheet').getByRole('button', {name: '保存'}).click();
     await ask.getByRole('button', {name: '取消'}).click();
     assert.deepEqual(await calls(), [], 'nothing is saved before a yes');
     await page.locator('#sheet').getByRole('button', {name: '保存'}).click();
-    await ask.getByRole('button', {name: '保存并重启'}).click();
+    await ask.getByRole('button', {name: '保存并重新启动'}).click();
     await page.locator('#sheet').waitFor({state: 'hidden'});
     assert.deepEqual(await calls(), [['chat-owner', {name: '蓝莓大王', pronoun: '他', id: 'f1'}]]);
     await page.evaluate(() => { window.localView.connected = false; });
@@ -299,12 +299,12 @@ async function actions() {
   await step('check the same owner again', 'her/persona', async () => {
     await page.evaluate(() => { window.localView.connected = true; app.ownerAway = null; app.draw(); });
     await page.getByRole('button', {name: '更换'}).click();
-    await page.getByRole('button', {name: '换成别人'}).click();
-    await page.locator('#sheet .owner-list button').filter({hasText: '现在的主人'}).click();
+    await page.getByRole('button', {name: '更换主人'}).click();
+    await page.locator('#sheet .owner-list button').filter({hasText: '当前主人'}).click();
     await page.locator('#sheet').getByRole('button', {name: '保存'}).click();
     await ask.getByRole('button', {name: '核对'}).click();
     await page.locator('#sheet').waitFor({state: 'hidden'});
-    await page.locator('[data-key=owner]').getByText('正在重启').waitFor();
+    await page.locator('[data-key=owner]').getByText('正在重新启动').waitFor();
     await page.evaluate(() => { window.localView.connected = false; app.ownerAway = null; app.draw(); });
   });
   await step('change the line only after a yes', 'settings/model', async () => {
@@ -315,7 +315,7 @@ async function actions() {
     await nothing();
     assert.equal(await page.locator('input[name="route"]:checked').inputValue(), now);
     await radio.click();
-    await ask.getByRole('button', {name: '换过去'}).click();
+    await ask.getByRole('button', {name: '切换'}).click();
     const [route, body] = await one();
     assert.equal(route, 'controls'); assert.deepEqual(body.controls, {route: next});
   });
@@ -357,17 +357,16 @@ async function actions() {
     await page.locator('#bar').click({position: {x: 300, y: 20}});
     await nothing();
   });
-  await step('the Enter that picks a word is not the end of the line', 'her/voice', async () => {
-    await page.evaluate(() => { app.S.controls.mate = false; app.S.settings.voiceLines = ['第一句']; app.draw(); });
-    const line = page.locator('[data-change="line"]').first();
-    await line.fill('写到一');
+  await step('the Enter that picks a word is not the end of the line', 'her/rhythm', async () => {
+    const at = page.locator('#body input[data-change]').first(), was = await at.inputValue();
+    await at.fill('6:45');
     // Safari ends the composition first and then sends this key, so only the old key code tells.
-    const held = () => line.evaluate(el => { el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 229, bubbles: true})); return document.activeElement === el; });
-    assert(await held());
+    assert(await at.evaluate(el => { el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 229, bubbles: true})); return document.activeElement === el; }));
     await nothing();
-    await line.press('Enter');
-    assert.deepEqual((await one())[1].patch, {voiceLines: ['写到一']});
-    await page.evaluate(() => { app.S.controls.mate = true; app.draw(); });
+    await at.press('Enter');
+    const patch = (await one())[1].patch;
+    assert.notEqual(was, '06:45');
+    assert(JSON.stringify(patch).includes('06:45'), JSON.stringify(patch));
   });
   await step('the keyboard keeps its place', 'settings/groups', async () => {
     const less = page.locator('[data-do="step"][data-arg="settings.moderation.muteMaxMinutes"]').first();
@@ -385,23 +384,12 @@ async function actions() {
       assert.equal(await page.evaluate(() => document.activeElement.name), 'settings.join');
     }
   });
-  await step('a line that was changed and then removed is gone', 'her/voice', async () => {
-    await page.evaluate(() => { app.S.controls.mate = false; app.S.settings.voiceLines = ['第一句', '第二句', '第三句']; app.draw(); });
-    const lines = page.locator('[data-change="line"]');
-    await lines.first().fill('改过的');
-    await lines.first().blur();
-    assert.deepEqual((await one())[1].patch, {voiceLines: ['改过的', '第二句', '第三句']});
-    await page.locator('[data-do="line-drop"]').first().click();
-    assert.deepEqual((await one())[1].patch, {voiceLines: ['第二句', '第三句']});
-    assert.deepEqual(await lines.evaluateAll(all => all.map(x => x.value)), ['第二句', '第三句']);
-    await page.evaluate(() => { app.S.controls.mate = true; app.draw(); });
-  });
   await step('rules that were not read cannot be written over', 'her/persona', async () => {
     const edit = page.locator('[data-do="edit"][data-arg="overlay"]');
     await edit.waitFor();
-    await page.evaluate(() => { app.ws = null; app.wsError = '没连上工作台，她可能正在重启。'; app.draw(); });
+    await page.evaluate(() => { app.ws = null; app.wsError = '无法连接工作台，可能正在重新启动。'; app.draw(); });
     assert.equal(await edit.count(), 0);
-    assert.equal(await page.getByText('现在没有额外的要求').count(), 0);
+    assert.equal(await page.getByText('暂无长期要求').count(), 0);
     await page.locator('[data-do="rules-again"]').click();
     await edit.waitFor();
   });
@@ -483,7 +471,7 @@ async function actions() {
   await step('take a permission back', 'skills/grants', async () => {
     const before = await page.locator('[data-do="revoke"]').count();
     await page.locator('[data-do="revoke"]').first().click();
-    await ask.getByRole('button', {name: '收回'}).click();
+    await ask.getByRole('button', {name: '撤销'}).click();
     assert.equal((await one())[0], 'forge-qq-revoke');
     await page.waitForFunction(n => document.querySelectorAll('[data-do="revoke"]').length === n - 1, before);
   });

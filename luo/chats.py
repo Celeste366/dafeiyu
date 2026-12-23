@@ -25,7 +25,7 @@ def _read(fd, name, limit):
 def _replace(fd, name, doc, limit, guard):
     """Stage beside the checked file. Recheck the binding just before publishing."""
     data = raw(doc)
-    check(len(data) <= limit, '名单太大，无法保存')
+    check(len(data) <= limit, '名单过大，无法保存')
     tmp = '.' + name + '.' + secrets.token_hex(8)
     out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
     try:
@@ -34,7 +34,7 @@ def _replace(fd, name, doc, limit, guard):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        check(guard(), '配置已变化，请重新打开再选', 409)
+        check(guard(), '配置已更改，请重新打开后再选择', 409)
         os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
     except BaseException:
         os.unlink(tmp, dir_fd=fd)
@@ -98,7 +98,7 @@ class PrivateChoices:
             if uid is None:
                 doc = dict(old, others=on)
             else:
-                check(uid != self.owner or on, '你自己不能关掉')
+                check(uid != self.owner or on, '无法关闭主人的私聊')
                 doc = dict(old, people={**old['people'], uid:on})
             if doc == old:
                 return
@@ -106,7 +106,7 @@ class PrivateChoices:
                 with liveconfig._directory(box.studio.home) as (fd, _):
                     _replace(fd, _CHOICES, doc, _LIMIT, lambda: guard() and self._stamp == _stamp(fd))
             except (OSError, ValueError):
-                raise Problem('私聊名单保存失败，请检查配置', 409) from None
+                raise Problem('无法保存私聊名单，请检查配置', 409) from None
             if not on:
                 # Also invalidate a first message still being parsed before _add.
                 if uid is not None:
@@ -146,7 +146,7 @@ class Chats:
         self._check()
         check(set(p) == {'kind'} and p['kind'] in ('groups', 'friends'))
         a, kind = self.app, p['kind']
-        check(a.transport.connected, 'QQ 没连上，读不到名单', 409)
+        check(a.transport.connected, '未连接 QQ。请连接后重试。', 409)
         if kind == 'friends':
             a.inbox.choices.read()
         try:
@@ -158,7 +158,7 @@ class Chats:
         with a.mutex:
             self._check()
             if kind == 'groups':
-                check(rows is not None, '没读到群列表，请稍后再试', 409)
+                check(rows is not None, '无法载入群聊列表，请稍后重试', 409)
                 self.groups = {r['id']:r for r in rows}
                 self.until = time.monotonic() + 600
                 result = []
@@ -172,7 +172,7 @@ class Chats:
                                        gone=not row, avatar=info['avatar']))
                 result.sort(key=lambda r:(not r['on'], r['name'], r['id']))
                 return dict(groups=result, max=liveconfig.MAX_ROOMS)
-            check(rows is not None or a.inbox.contacts, '没读到好友列表，请稍后再试', 409)
+            check(rows is not None or a.inbox.contacts, '无法载入好友列表，请稍后重试', 409)
             self.partial = rows is None
             self.friends = {r['id']:r for r in rows or () if r['id'] != a.bot}
             return self._friends()
@@ -220,7 +220,7 @@ class Chats:
             self._check()
             check(set(p) == {'chosen'} and type(p['chosen']) is list)
             chosen = p['chosen']
-            check(chosen, '至少要留一个群')
+            check(chosen, '至少选择一个群聊')
             check(len(chosen) <= liveconfig.MAX_ROOMS
                   and all(type(r) is str and re.fullmatch('[1-9][0-9]{0,19}', r) for r in chosen)
                   and len(chosen) == len(set(chosen)))
@@ -237,7 +237,7 @@ class Chats:
                     if name and name.isprintable() and name.strip() == name and len(name) <= 48:
                         aliases[r] = name
                 doc['aliases'] = aliases
-            restart = self._restarter('换群')
+            restart = self._restarter('更改群聊')
             doc, _ = self._bind(edit, '群聊名单')
             # Only releases before this one need the exact list, so a failure is no reason to stop.
             self._tell_bound_files(rooms=doc['rooms'])
@@ -246,9 +246,9 @@ class Chats:
     def _restarter(self, what):
         updates = getattr(self.app, 'updates', None)
         restart = getattr(updates, 'restart_now', None)
-        check(callable(restart), '暂时无法重启，请稍后再试', 409)
+        check(callable(restart), '暂时无法重新启动，请稍后重试', 409)
         # The supervisor does not restart a release it is still watching, and a changed binding stops her until then.
-        check(not updates.on_probation(), f'她刚换上新版本，还在观察，过 10 分钟再来{what}', 409)
+        check(not updates.on_probation(), f'正在检查新版本的运行情况，请在 10 分钟后再{what}', 409)
         return restart
 
     def _bind(self, edit, what):
@@ -262,7 +262,7 @@ class Chats:
                 _replace(fd, liveconfig._CONFIG, doc, liveconfig._LIMIT, self._current)
             return doc, old
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
-            raise Problem(f'{what}保存失败，请检查配置', 409) from None
+            raise Problem(f'无法保存{what}，请检查配置', 409) from None
 
     def _leave(self, restart, what):
         a = self.app
@@ -274,7 +274,7 @@ class Chats:
         try:
             restart()
         except (OSError, ValueError, RuntimeError):
-            raise Problem(f'{what}已保存，请手动重启', 409) from None
+            raise Problem(f'{what}已保存，请手动重新启动', 409) from None
         return dict(restarting=True)
 
     def owner(self, p):
@@ -287,10 +287,10 @@ class Chats:
             try:
                 owner_info.validate(name, pronoun)
             except ValueError:
-                raise Problem('称呼要在 12 个字以内，不能带括号、引号，也不能用「管理员」这类身份词') from None
+                raise Problem('称呼不能超过 12 个字，且不能包含括号、引号或“管理员”等身份词') from None
             persona = a.settings['persona']
             # Settings with the owner's name in the persona are refused at startup.
-            check(persona == voice.CHARACTER or name not in persona, f'「她的性格」里写到了「{name}」，先把那里改掉再用这个称呼')
+            check(persona == voice.CHARACTER or name not in persona, f'“性格”中包含“{name}”，请先修改“性格”再使用此称呼')
             uid = a.july
             if 'id' in p:
                 check(type(p['id']) is str and p['id'] in self.ids, _EXPIRED, 409)
@@ -298,7 +298,7 @@ class Chats:
             bound = self._bound_owners()
             if (uid, name, pronoun) == (a.july, owner_info.name, owner_info.pronoun) and bound <= {uid}:
                 return dict(restarting=False)
-            restart = self._restarter('换主人')
+            restart = self._restarter('更换主人')
             _, old = self._bind(lambda doc: doc.update(owner=uid, owner_name=name, owner_pronoun=pronoun), '主人')
             if not self._tell_bound_files(owner=uid):
                 # Contacts and moderation stay shut while they name somebody else, so nothing may change by halves.
@@ -309,8 +309,8 @@ class Chats:
                 except (OSError, ValueError):
                     back = False
                 self._leave(restart, '原来的设置')
-                check(back, '没有换成，原来的设置也没能全放回去。等她重启完，再选一次主人', 409)
-                raise Problem('没有换成，还是原来的主人。她正在重启，半分钟后再试', 409)
+                check(back, '无法更换主人，且原设置未完全恢复。请在重新启动后再次选择主人', 409)
+                raise Problem('无法更换主人，当前主人未更改。正在重新启动，请在 30 秒后重试', 409)
             return self._leave(restart, '主人')
 
     def _bound_owners(self):
@@ -324,7 +324,7 @@ class Chats:
             except FileNotFoundError:
                 pass
             except (OSError, ValueError, KeyError, TypeError, RecursionError):
-                raise Problem(f'{path.name} 读不了，先修好它才能换主人', 409) from None
+                raise Problem(f'无法读取 {path.name}，请修复后再更换主人', 409) from None
         return found
 
     def _bound_files(self):

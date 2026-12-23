@@ -7,7 +7,7 @@ import {known, knownActions} from './ui-skill-known.mjs';
 import {grantActions, grants} from './ui-skill-grants.mjs';
 import {past, pastActions} from './ui-skill-history.mjs';
 
-const PARTS = {active: ['正在学', learning, 'skills'], known: ['她会的', known, 'skills/known'], grants: ['权限', grants, 'skills/grants'], history: ['记录', past, 'skills/history']};
+const PARTS = {active: ['学习中', learning, 'skills'], known: ['已掌握', known, 'skills/known'], grants: ['权限', grants, 'skills/grants'], history: ['记录', past, 'skills/history']};
 const tabs = (here, cls) => html`<nav class="tabs-in ${cls}" aria-label="能力分类">${Object.entries(PARTS).map(([id, [name, , hash]]) => html`<a href="#${hash}"${attr('aria-current', id === here, 'page')}>${name}</a>`)}</nav>`;
 
 export default {

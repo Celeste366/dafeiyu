@@ -23,9 +23,9 @@ _PRIVATE = tuple(map(ipaddress.ip_network, ('10.0.0.0/8', '172.16.0.0/12', '192.
 _LIMIT = 10
 _LIFETIME = 90 * 86400
 _NAMES = ('iPhone', 'iPad', '安卓手机', '浏览器')
-_EXPIRED = '这个码过期了，请在 Mac 上换一个'
+_EXPIRED = '配对码已过期，请在 Mac 上更新'
 _FULL = '最多配对 10 台，请先移除一台'
-_MAC_ONLY = '这一步要在 Mac 上操作'
+_MAC_ONLY = '请在 Mac 上完成此操作'
 _READ_TIMEOUT = 12
 _REQUEST_TIMEOUT = 20
 _PER_PEER = 12  # A browser opens six. One device cannot take every place.
@@ -270,7 +270,7 @@ class Phones:
                     self.epoch += 1
                     if not observed or not observed[2]:
                         self._apply(observed)
-                        raise Problem('还没认出现在这个 WiFi，过几秒再试一次' if observed else '这台 Mac 现在没有连上 WiFi', 409)
+                        raise Problem('无法识别当前 Wi-Fi，请稍后重试' if observed else '这台 Mac 未连接 Wi-Fi', 409)
                     if self.on and observed[2] != self.trusted:
                         self._disconnect()
                         self._publish('away')
@@ -286,7 +286,7 @@ class Phones:
                 check(type(p.get('id')) is str)
                 self._remove(p['id'])
             elif route == 'phone-pair':
-                check(self.listener, '手机访问还没有打开', 409)
+                check(self.listener, '手机访问未打开', 409)
                 check(len(self.devices) < _LIMIT, _FULL, 409)
                 url = 'http://'+self.host+'/pair#'+secrets.token_urlsafe(32)
                 pair = self.pairing = dict(url=url, code=f'{secrets.randbelow(1000000):06d}',
@@ -312,14 +312,14 @@ class Phones:
             pair = self._current_pairing()
             check(pair and self.listener is listener, _EXPIRED, 410)
             if field == 'code':
-                check(pair['misses'] < 5, '试错太多次了，请在 Mac 上换一个码', 429)
+                check(pair['misses'] < 5, '输入错误次数过多，请在 Mac 上更新配对码', 429)
                 expected = pair['code']
             else:
                 expected = pair['url'].partition('#')[2]
             if not hmac.compare_digest(value.encode(), expected.encode()):
                 if field == 'code':
                     pair['misses'] += 1
-                raise Problem('码不对，请再看一眼', 403)
+                raise Problem('配对码不正确，请重新输入', 403)
             check(len(self.devices) < _LIMIT, _FULL, 409)
             now, cookie = int(self.clock()), secrets.token_urlsafe(32)
             device = dict(id=secrets.token_hex(16), name=_name(agent), host=listener.host,
@@ -514,7 +514,7 @@ class PhoneHandler(Handler):
                 return self._redirect('/pair')
             check(not post and self.path in self.public, '请重新配对', 401)
         if self.path in ('/health', '/subscription-return'):
-            raise Problem('没有这个页面', 404)
+            raise Problem('找不到此页面', 404)
         if post:
             check(self.path.startswith('/api/') and self.path[5:] in ALLOWED, _MAC_ONLY, 403)
         elif self.path == '/':

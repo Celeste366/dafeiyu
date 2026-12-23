@@ -11,23 +11,23 @@ const focus = what => queueMicrotask(() => document.querySelector('#sheet ' + wh
 export function block(app) {
   const S = app.S, o = S.owner;
   if (!o) return '';
-  const body = back(app) ? html`<div class="row">${picture(local(o.avatar), S.owner_name, 42)}<span class="main">${S.owner_name}<small>${o.tail ? `QQ 尾号 ${o.tail}，` : ''}她只认这个号，别人改成一样的昵称也没用。${app.phone ? '要换到 Mac 上操作。' : ''}</small></span></div>`
-    : html`<div class="row"><i class="spin"></i><span class="main">正在重启<small>大约半分钟后回来${app.ownerAway.same ? '，对不上的已经改好' : '，就按新的认了'}。</small></span></div>`;
+  const body = back(app) ? html`<div class="row">${picture(local(o.avatar), S.owner_name, 42)}<span class="main">${S.owner_name}<small>${o.tail ? `QQ 尾号 ${o.tail}，` : ''}仅凭 QQ 号识别，与昵称无关。${app.phone ? '请在 Mac 上更改。' : ''}</small></span></div>`
+    : html`<div class="row"><i class="spin"></i><span class="main">正在重新启动<small>约需 30 秒${app.ownerAway.same ? '，不一致的记录已修正' : '，完成后更改生效'}。</small></span></div>`;
   return html`<section class="group" data-key="owner"><header><h2>主人</h2>${back(app) ? said(app, 'owner') : ''}${back(app) && !app.phone ? button('更换', 'owner') : ''}</header><div class="block clear" data-lens>${body}</div></section>`;
 }
 function ownerEditor(app) {
   const d = app.ui.draft, S = app.S, busy = app.note('owner').busy, now = d.pick || {name: S.owner_name, avatar: S.owner?.avatar, tail: S.owner?.tail};
   if (d.picking) {
     const word = d.q.trim().toLocaleLowerCase(), hits = (d.friends || []).filter(f => !word || [f.name, f.nick, f.tail].some(v => String(v || '').toLocaleLowerCase().includes(word)));
-    return html`<div class="owner-pick" data-key="pick"><h2 tabindex="-1">谁来当主人</h2><p>${d.partial ? html`QQ 没有给出好友名单，这里先列出找过她的人。${text('再试一次', 'owner-pick')}` : '从她的 QQ 好友里选。名单里没有的话，先用那个号加她好友。'}</p>
-      ${d.friends ? html`${search('搜名字、昵称或尾号', 'owner-find', d.q)}<div class="owner-list">${hits.length ? hits.map(f => html`<button type="button" class="row" data-key="${f.id}" data-do="owner-take" data-arg="${f.id}">${picture(local(f.avatar), f.name, 38)}<span class="main"><span class="cut">${f.name}</span><small class="cut">${[f.owner && '现在的主人', f.nick, f.tail && `尾号 ${f.tail}`].filter(Boolean).join('，')}</small></span></button>`) : html`<p class="quiet">没有找到这个名字。</p>`}</div>`
-        : d.failed ? empty('名单没读到', d.failed, button('再试一次', 'owner-pick')) : waiting('正在问 QQ…')}
+    return html`<div class="owner-pick" data-key="pick"><h2 tabindex="-1">选择主人</h2><p>${d.partial ? html`无法获取 QQ 好友列表，当前仅显示与她私聊过的人。${text('重试', 'owner-pick')}` : '从她的 QQ 好友中选择。如果列表中没有，请先用该账号添加她为好友。'}</p>
+      ${d.friends ? html`${search('搜索备注、昵称或尾号', 'owner-find', d.q)}<div class="owner-list">${hits.length ? hits.map(f => html`<button type="button" class="row" data-key="${f.id}" data-do="owner-take" data-arg="${f.id}">${picture(local(f.avatar), f.name, 38)}<span class="main"><span class="cut">${f.name}</span><small class="cut">${[f.owner && '当前主人', f.nick, f.tail && `尾号 ${f.tail}`].filter(Boolean).join('，')}</small></span></button>`) : html`<p class="quiet">没有结果。</p>`}</div>`
+        : d.failed ? empty('无法载入列表', d.failed, button('重试', 'owner-pick')) : waiting('正在载入…')}
       <div class="foot"><button type="button" class="btn" data-do="owner-back">返回</button></div></div>`;
   }
-  return html`<form data-submit="owner-save" data-key="edit"><h2>主人</h2><p>主人能让她做的事比别人多。她只看 QQ 号认人。</p>
-    <div class="row">${picture(local(now.avatar), now.name, 42)}<span class="main"><span class="cut">${now.name}</span><small>${now.tail ? `QQ 尾号 ${now.tail}` : ''}</small></span>${text('换成别人', 'owner-pick')}</div>
-    <label class="field"><span>她怎么称呼</span><input class="input" name="name" value="${d.name}" maxlength="12" data-input="owner-type" autocomplete="off"></label>
-    <div class="row"><span class="main">提到主人时用</span><span class="seg" role="radiogroup" aria-label="提到主人时用">${['她', '他', 'TA'].map(v => html`<label><input type="radio" name="pronoun" value="${v}" data-change="owner-pronoun"${attr('checked', v === d.pronoun)}><span>${v}</span></label>`)}</span></div>
+  return html`<form data-submit="owner-save" data-key="edit"><h2>主人</h2><p>主人拥有更多权限，并通过 QQ 号识别。</p>
+    <div class="row">${picture(local(now.avatar), now.name, 42)}<span class="main"><span class="cut">${now.name}</span><small>${now.tail ? `QQ 尾号 ${now.tail}` : ''}</small></span>${text('更换主人', 'owner-pick')}</div>
+    <label class="field"><span>称呼</span><input class="input" name="name" value="${d.name}" maxlength="12" data-input="owner-type" autocomplete="off"></label>
+    <div class="row"><span class="main">代词</span><span class="seg" role="radiogroup" aria-label="代词">${['她', '他', 'TA'].map(v => html`<label><input type="radio" name="pronoun" value="${v}" data-change="owner-pronoun"${attr('checked', v === d.pronoun)}><span>${v}</span></label>`)}</span></div>
     ${d.error ? html`<p class="bad-text" role="alert">${d.error}</p>` : ''}
     <div class="foot"><button type="button" class="btn" data-do="sheet-no">取消</button><button class="btn go"${attr('disabled', busy)}>${busy ? html`<i class="spin"></i>` : ''}保存</button></div></form>`;
 }
@@ -56,21 +56,21 @@ export const actions = {
   },
   'owner-save': async app => {
     const d = app.ui.draft, S = app.S, name = d.name.trim(), other = d.pick;
-    d.error = name ? '' : '写一下她怎么称呼。';
+    d.error = name ? '' : '请填写称呼。';
     if (d.error) return app.draw();
     // The same owner picked again may repair records that disagree. Only the service can tell.
     const same = !other && name === S.owner_name && d.pronoun === S.owner_pronoun;
     if (same && !d.again) return app.close();
     const stale = (other || name !== S.owner_name) && S.settings.relationship !== S.defaults?.relationship && S.settings.relationship.includes(S.owner_name);
-    if (!await app.confirm({title: other ? `让「${other.name}」当主人？` : same ? '重新核对主人？' : '改成这样叫？', yes: same ? '核对' : '保存并重启', bad: Boolean(other),
-      text: `${other ? `以后她只听 QQ 尾号 ${other.tail || '（太短没显示）'} 的，现在的主人会变成普通好友。` : ''}${stale ? `「和你的关系」里还写着「${S.owner_name}」，换完记得改。` : ''}${S.restart?.waiting && !same ? '等着的新版本会一起换上。' : ''}${same ? '记录都对就什么也不变，有对不上的才会改好并重启。' : '她要重启一下，大约半分钟不说话，正在想的回复会放弃。'}`})) return;
+    if (!await app.confirm({title: other ? `要将“${other.name}”设为主人吗？` : same ? '要重新核对主人信息吗？' : '要更改称呼吗？', yes: same ? '核对' : '保存并重新启动', bad: Boolean(other),
+      text: `${other ? `将改由 QQ 尾号 ${other.tail || '（号码过短，未显示）'} 的账号担任主人，当前主人将变为普通好友。` : ''}${stale ? `“与主人的关系”中仍包含“${S.owner_name}”，请在更换后修改。` : ''}${S.restart?.waiting && !same ? '待安装的更新将一并安装。' : ''}${same ? '仅在发现不一致时修正记录并重新启动。' : '需要重新启动，约 30 秒内无法回复，正在生成的回复将取消。'}`})) return;
     const ui = app.ui, out = await app.run('owner', () => app.api('chat-owner', {name, pronoun: d.pronoun, ...other && {id: other.id}}));
     // Kept beside the page: she is just as gone when the owner looks elsewhere meanwhile.
     if (out?.restarting) { app.ownerAway = {at: Date.now(), same, name, pronoun: d.pronoun, tail: other ? other.tail : S.owner?.tail}; setTimeout(() => app.refresh(), AWAY + 500); }
     if (app.ui !== ui || ui.draft !== d) return app.draw();
-    if (!out) { d.error = app.note('owner').error || '没有保存成功。'; return app.draw(); }
+    if (!out) { d.error = app.note('owner').error || '无法保存。'; return app.draw(); }
     app.close();
     app.draw();
-    if (same && !out.restarting) return app.run('owner', async () => {}, '核对过了，都对');
+    if (same && !out.restarting) return app.run('owner', async () => {}, '核对完成，信息一致');
   },
 };

@@ -59,6 +59,6 @@ def change(db, room, uid, op, payload, now):
             if field not in clean or isinstance(value, list) and len(clean[field]) != len(value)
             or type(value) is str and value.strip() != clean[field]]
     if lost:
-        return "「" + "、".join(lost) + "」没保存：太长、太多，或者写了账号、住址、病情这类不该记的内容"
+        return "无法保存“" + "、".join(lost) + "”。内容过长、过多，或包含账号、住址、病情等不宜记录的信息"
     cards.edit(db, room, uid, patch, now=now)
     return ""

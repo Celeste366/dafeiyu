@@ -73,7 +73,7 @@ export async function start() {
     queued = false;
     const box = $('#app'), S = app.S;
     if (!S) {
-      if (app.error) patch($('#body'), html`<div class="boot"><b>工作台连不上她</b><span>${app.error}</span><button type="button" class="btn" data-do="again">再试一次</button></div>`);
+      if (app.error) patch($('#body'), html`<div class="boot"><b>无法连接大肥鱼</b><span>${app.error}</span><button type="button" class="btn" data-do="again">重试</button></div>`);
       return;
     }
     pose(S);
@@ -166,7 +166,7 @@ export async function start() {
     page = pages.get(name) || null;
     app.draw();
     if (!page) {
-      try { pages.set(name, (await import(`./ui-${name}.mjs`)).default); } catch (error) { console.error(error); app.error = '这一页没有打开，请重新载入页面。'; }
+      try { pages.set(name, (await import(`./ui-${name}.mjs`)).default); } catch (error) { console.error(error); app.error = '无法打开此页面。请重新载入。'; }
       if (moduleOf(app.route) !== name) return;
       page = pages.get(name) || null;
       fresh = true;

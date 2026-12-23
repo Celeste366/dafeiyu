@@ -51,7 +51,7 @@ class Friends(Home):
 
     def test_bad_inputs_and_owner(self):
         owner = self.identify(OWNER)
-        self.error(400, 'chat-friend', dict(id=owner, on=False), '你自己不能关掉')
+        self.error(400, 'chat-friend', dict(id=owner, on=False), '无法关闭主人的私聊')
         for p in ({}, dict(others=1), dict(on=True), dict(id=owner, on='false'),
                   dict(id=[], on=False), dict(id=owner, on=False, others=True)):
             self.error(400, 'chat-friend', p)

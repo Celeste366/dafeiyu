@@ -64,7 +64,7 @@ const decision = ([name]) => !['state', 'ws-state'].includes(name);
 await check('QQ review escapes its title, scope, parameters and notice and explains what changes', () => {
   const {app} = workbench(asking(request));
   const card = markup(app);
-  has(card, '更新&lt;示例&gt;', '示例&lt;群&gt;', '会更改&lt;群名&gt;', '本群', '名字&lt;script&gt;', '会改动 QQ', '别人看得到', '可能撤不回来', '一直允许', '不行', '以后每个群和私聊都允许');
+  has(card, '更新&lt;示例&gt;', '示例&lt;群&gt;', '会更改&lt;群名&gt;', '本群', '名字&lt;script&gt;', '将更改 QQ', '其他人可以看到', '可能无法撤销', '始终允许', '拒绝', '在所有群聊和私聊中允许');
   lacks(card, request.id, '<script>', 'data-check');
   assert(button(card, 'todo-yes') && !disabled(button(card, 'todo-yes')));
   assert(!/<details[^>]*\sopen\b/.test(card), 'technical details must start collapsed');
@@ -73,17 +73,17 @@ await check('QQ review escapes its title, scope, parameters and notice and expla
 });
 
 await check('QQ review explains that the earlier request will not run immediately', () => {
-  has(markup(workbench(asking(request)).app), '不会马上做刚才那件事');
+  has(markup(workbench(asking(request)).app), '不会自动重新执行之前的操作');
 });
 
 await check('a read-only permission is scoped and never offers to widen all sessions', () => {
   const card = markup(workbench(asking({...request, write: false, params: {}, scope_id: 'all'})).app);
-  has(card, '每个群和私聊', '只读取信息', '不会改动');
-  lacks(card, 'todo-wide', '会改动 QQ', '别人看得到');
+  has(card, '所有群聊和私聊', '仅读取信息', '不会更改内容');
+  lacks(card, 'todo-wide', '将更改 QQ', '其他人可以看到');
 });
 
 await check('a QQ permission without parameters says so', () => {
-  has(markup(workbench(asking({...request, write: false, params: {}})).app), '没有别的参数');
+  has(markup(workbench(asking({...request, write: false, params: {}})).app), '无其他参数');
 });
 
 await check('QQ answers keep the displayed id and only widen an allowed request', async () => {
@@ -105,7 +105,7 @@ await check('QQ answers reject snapshots that changed, vanished or expired', asy
       app.S.forge = change ? asking({...request, ...change}) : asking();
       await answer(displayed, allow);
       assert.equal(calls.length, 0, 'a stale snapshot sent a decision');
-      assert.match(app.note(displayed.key).error, /刚刚变了.*重新看/);
+      assert.match(app.note(displayed.key).error, /已更改.*重新查看/);
     }
   }
   assert.equal(todos(workbench(asking({...request, until: NOW})).app).length, 0);
@@ -142,7 +142,7 @@ await check('a rendered QQ approval can be used only once even if the next read 
   await answer(displayed, true);
   await answer(displayed, false);
   assert.equal(calls.filter(decision).length, 1, 'the same displayed QQ approval sent more than one request');
-  assert.match(app.note(displayed.key).error || '', /过期|刚刚变了/);
+  assert.match(app.note(displayed.key).error || '', /过期|已更改/);
 });
 
 const incomplete = [{notice: ''}, {params: null}, {write: 1}, {scope: ''}, {action: ''}, {id: ''}];
@@ -212,7 +212,7 @@ await check('tool approvals bind exact adapter, driver, receipt and selected gro
     has(card, '&lt;风险&gt;', '仅示例范围');
     lacks(card, route.receipt, adapter.id, driver.id, protocol.id, '<风险>', ...protocol.route.targets.map(t => t.token));
   }
-  has(cards[2], '允许用一次', '选一个群', '示例&lt;乙&gt;', '10 分钟内有效', '会换掉现在的版本');
+  has(cards[2], '允许一次', '选择群聊', '示例&lt;乙&gt;', '10 分钟内有效', '将替换当前版本');
   assert.deepEqual(cards.map(card => !!button(card, 'todo-no')), [false, false, true]);
   for (const [i, pick] of [[0, undefined], [1, undefined], [2, 1]]) await answer(list[i], true, {target: pick});
   assert.deepEqual(calls.filter(decision), [
@@ -226,7 +226,7 @@ await check('a one-use tool requires a selected group and defaults to its only g
   for (const target of [-1, '', undefined, 9]) {
     const {app, answer, calls} = workbench(pending([protocol]));
     await answer(todos(app)[0], true, {target});
-    assert.match(app.note(todos(app)[0].key).error, /选一个群/);
+    assert.match(app.note(todos(app)[0].key).error, /选择群聊/);
     assert.equal(calls.length, 0);
   }
   const one = {...protocol, route: {...protocol.route, targets: protocol.route.targets.slice(0, 1)}};
@@ -262,7 +262,7 @@ await check('a rendered one-use tool decision cannot be replayed', async () => {
   await answer(item, true, {target: 1});
   await answer(item, true, {target: 0});
   assert.equal(calls.filter(decision).length, 1, 'the same approval sent one grant for each group');
-  assert.match(app.note(item.key).error || '', /过期|刚刚变了/);
+  assert.match(app.note(item.key).error || '', /过期|已更改/);
 });
 
 await check('tool route changes invalidate the exact displayed decision', async () => {
@@ -272,7 +272,7 @@ await check('tool route changes invalidate the exact displayed decision', async 
     app.S.forge = pending([{...protocol, route: {...protocol.route, ...changed}}]);
     await answer(displayed, true, {target: 0});
     assert.equal(calls.length, 0);
-    assert.match(app.note(displayed.key).error, /刚刚变了.*重新看/);
+    assert.match(app.note(displayed.key).error, /已更改.*重新查看/);
   }
 });
 
@@ -301,7 +301,7 @@ await check('discarding a candidate asks whether to keep the current version fir
     await answer(todos(app)[0], false);
     assert.deepEqual(calls.filter(decision), confirmed ? [['forge-revert', {room: ROOM, key: protocol.key, version: protocol.version}]] : [],
       'discard must send forge-revert only after confirmation');
-    assert.match(prompts.map(q => q.title + q.text).join(' '), /保留当前版本|接着用现在这一版/);
+    assert.match(prompts.map(q => q.title + q.text).join(' '), /保留当前版本|继续使用当前版本/);
   }
 });
 
@@ -318,9 +318,9 @@ await check('versions of one installed tool share a row and its candidate is vis
   const {app, view} = workbench(inventory);
   const known = view('known');
   assert.equal(known.match(/data-do="ability" data-arg="forge-other"/g)?.length, 1);
-  has(known, '另一范围', '有新版本等你同意');
+  has(known, '另一范围', '有新版本待批准');
   skills.actions.ability(app, el('forge-other'));
-  has(app.sheet(), '第 2 版', '等你同意才会换上');
+  has(app.sheet(), '第 2 版', '批准后启用');
 });
 
 await check('a workshop tool and a small tool with one name stay two rows, each with its own controls', () => {
@@ -336,9 +336,9 @@ await check('QQ scopes remain separately revocable and outcomes keep their meani
   assert.equal(permissions.match(/data-do="revoke"/g)?.length, 2);
   assert.equal(permissions.match(/data-do="revoke-tool"/g)?.length, 2);
   has(known, '&lt;说明&gt;');
-  has(permissions, '每个群和私聊', '示例&lt;群&gt;', '全员&lt;禁言&gt;', '做完了', '不知道做成没有', '没有做成');
+  has(permissions, '所有群聊和私聊', '示例&lt;群&gt;', '全员&lt;禁言&gt;', '已完成', '结果未知', '未完成');
   lacks(known + permissions, 'data-approval', 'synthetic-');
-  has(workbench(inventory, {available: false}).view('known'), '她会的', '权限');
+  has(workbench(inventory, {available: false}).view('known'), '已掌握', '权限');
 });
 
 await check('QQ receipts show notes in words and keep protocol wording out', () => {
@@ -372,7 +372,7 @@ await check('rolling a tool back asks first and pins its version', async () => {
   const {app, calls, prompts} = workbench({...inventory, tools: [live]});
   await skills.actions['forge-back'](app, el('forge-other'));
   assert.equal(calls.length, 0);
-  assert.match(prompts[0].title, /退回第 1 版/);
+  assert.match(prompts[0].title, /恢复到第 1 版/);
   app.answer = true;
   await skills.actions['forge-back'](app, el('forge-other'));
   assert.deepEqual(calls, [['forge-revert', {room: ROOM, key: live.key, version: live.version}]]);
@@ -467,16 +467,16 @@ await check('repair statuses, versions and results are represented with escaped 
   const {app, view} = repairs();
   for (let i = 0; i < repairStates.length; i++) await skills.actions.work(app, el(`mend-3-${NOW - i}-${i}`));
   const html = view() + view('history');
-  has(html, '等额度', '排着队', '正在修', '修好了，正在再试一遍', '没修好', '修好了', '停下了', '等你给权限', '状态不明',
-    '&lt;标题&gt;', '&lt;故障&gt;', '&lt;结论&gt;', '原来的版本</dt><dd>3', '修好的版本</dt><dd>4',
-    '试过</dt><dd>2', '原来出错的那次重新试过了，没问题');
+  has(html, '等待额度或空闲时间', '排队中', '正在修复', '已修复，正在验证', '修复失败', '已修复', '已停止', '等待授权', '状态未知',
+    '&lt;标题&gt;', '&lt;故障&gt;', '&lt;结论&gt;', '原版本</dt><dd>3', '修复版本</dt><dd>4',
+    '验证</dt><dd>2', '已重新验证原问题，运行正常');
   lacks(html, '<故障>', '<结论>', '<标题>', 'data-change="search"');
 });
 
 await check('a failed automatic repair is listed where she learns, since there is nothing to decide', () => {
   const {app} = repairs();
   assert.equal(todos(app).length, 1);
-  has(skills.view(app).body, '示例4&lt;标题&gt;', '没修好');
+  has(skills.view(app).body, '示例4&lt;标题&gt;', '修复失败');
 });
 
 await check('public search is scoped to permissions, reflects its switch and posts the requested state', async () => {
@@ -484,7 +484,7 @@ await check('public search is scoped to permissions, reflects its switch and pos
   const {app, view, calls} = workbench(port);
   const search = () => view('grants').match(/<input[^>]*data-change="search"[^>]*>/)?.[0];
   assert(search() && !/\schecked\b/.test(search()));
-  has(view('grants'), '只拿关键词去搜，不带聊天内容和名字', '别人发的链接也不打开');
+  has(view('grants'), '仅发送搜索关键词，不包含聊天内容或姓名', '也用于打开群友分享的链接');
   lacks(view(), 'data-change="search"');
   app.S.forge.autonomy.search = true;
   assert.match(search(), /\schecked\b/);
@@ -555,7 +555,7 @@ await check('a tool limit the service refuses is explained and the old one comes
 await check('poke mode reads and saves the choice from the voice page', async () => {
   const {app, calls} = workbench(budget);
   const html = voice.view(app).body;
-  has(html, '戳一戳', 'data-change="poke"', 'value="off" selected', '只在群里');
+  has(html, '戳一戳', 'data-change="poke"', 'value="off" selected', '仅限群聊');
   await voice.actions.poke(app, el('', {value: 'group'}));
   assert.deepEqual(calls, [['forge-poke-mode', {room: ROOM, mode: 'group'}]]);
 });

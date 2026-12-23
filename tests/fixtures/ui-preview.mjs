@@ -81,7 +81,7 @@ function chatRoutes(data, reply) {
   const friends = names.map((name, i) => ({id: 'f' + i, name, nick: i % 3 === 1 ? '昵称' + i : '', tail: String(1000 + i * 617), on: i !== 5, owner: i === 0, avatar: ''}));
   const p = {others: true, partial: false, ...data.chatAccess};
   return {
-    'chat-choices': ({kind}) => { if (data.connected === false) throw Error('QQ 没连上，读不到名单'); return kind === 'groups' ? {groups, max: 128} : {friends, others: p.others, partial: p.partial, accepting: reply.inbox?.accepting !== false}; },
+    'chat-choices': ({kind}) => { if (data.connected === false) throw Error('未连接 QQ。请连接后重试。'); return kind === 'groups' ? {groups, max: 128} : {friends, others: p.others, partial: p.partial, accepting: reply.inbox?.accepting !== false}; },
     'chat-groups': ({chosen}) => { const was = groups.filter(g => g.on).map(g => g.id); groups.forEach(g => { g.on = chosen.includes(g.id); }); return {restarting: was.join() !== groups.filter(g => g.on).map(g => g.id).join()}; },
     'chat-owner': ({id, name, pronoun}) => { const f = id ? friends.find(x => x.id === id) : friends.find(x => x.owner); friends.forEach(x => { x.owner = x === f; }); Object.assign(data, {owner_name: name, owner_pronoun: pronoun, owner: {tail: f.tail, avatar: ''}}); return {restarting: true}; },
     'chat-friend': ({id, on, others}) => { if (others !== undefined) p.others = others; else friends.find(f => f.id === id).on = on; return {friends, others: p.others, partial: false, accepting: reply.inbox?.accepting !== false}; },

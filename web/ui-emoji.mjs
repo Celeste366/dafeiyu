@@ -3,16 +3,15 @@ import {html, attr, when} from './ui-dom.mjs';
 import {button, empty, found, group, link, said, segments, sideBar, toggle, waiting} from './ui-kit.mjs';
 import {local} from './ui-bubbles.mjs';
 
-const USE = [['off', '不发'], ['quiet', '偶尔'], ['normal', '自然'], ['lively', '不限']];
-const MATE_NOTE = {off: '她在群里只发文字。', quiet: '同一个群里，隔半小时，群友又说满 20 条，才会发下一张。', normal: '同一个群里，隔 8 分钟，群友又说满 6 条，才会发下一张。', lively: '没有间隔，她觉得合适就发。'};
-const OLD_NOTE = {off: '她在群里只发文字。', quiet: '只在很搭的时候发，同一个群至少隔 10 分钟。', normal: '搭得上时发一部分，同一个群至少隔 10 分钟。', lively: '搭得上就发，同一个群至少隔 10 分钟。'};
-const SHELVES = [['all', '全部', 'total'], ['approved', '在用', 'approved'], ['pending', '先收着', 'pending'], ['disabled', '停用', 'disabled']];
-const NONE = {all: ['这个群还没有表情', '群友发表情包时，她会自己收。'], approved: ['还没有能用的', '她认出情绪以后才会用。'], pending: ['没有收着的', '收到的都认过了。'], disabled: ['没有停用的', '点开一张可以停用。']};
+const USE = [['off', '从不'], ['quiet', '较少'], ['normal', '适中'], ['lively', '不限']];
+const USE_NOTE = {off: '在群聊中只发送文字。', quiet: '在同一群聊中，至少间隔 30 分钟且有 20 条新消息后，才会再次发送。', normal: '在同一群聊中，至少间隔 8 分钟且有 6 条新消息后，才会再次发送。', lively: '由她自行决定，不限制间隔。'};
+const SHELVES = [['all', '全部', 'total'], ['approved', '使用中', 'approved'], ['pending', '待识别', 'pending'], ['disabled', '停用', 'disabled']];
+const NONE = {all: ['暂无表情', '群友发送的表情会自动收集到这里。'], approved: ['暂无可用表情', '识别情绪后即可使用。'], pending: ['没有待识别的表情', '所有表情均已识别。'], disabled: ['没有已停用的表情', '可在表情详情中停用。']};
 const PAGE = 24;
 
 const on = (item, shelf) => shelf === 'all' || item.state === shelf;
 /** What stands under a picture. */
-const caption = x => x.locked ? '不能用' : x.usable ? x.intent : x.state === 'disabled' ? '停用了' : x.auto_reviewable ? '等她认' : '没认出来';
+const caption = x => x.locked ? '不可用' : x.usable ? x.intent : x.state === 'disabled' ? '已停用' : x.auto_reviewable ? '等待识别' : '无法识别';
 
 async function load(app, more = false) {
   const u = app.ui, room = app.room, shelf = u.shelf || 'all', turn = u.turn = (u.turn || 0) + 1;
@@ -25,7 +24,7 @@ async function load(app, more = false) {
     if (u.turn !== turn) return;
     const known = new Set((more ? u.items : []).map(x => x.id));
     Object.assign(u, {items: [...(more ? u.items : []), ...out.items.filter(x => !known.has(x.id))], stats: out.stats, total: out.total, intents: out.intents, guarded: out.protected});
-  } catch (e) { if (u.turn === turn) u.error = e.message.includes('未接入') ? '表情库没有启动，重启她以后再看。' : e.message; }
+  } catch (e) { if (u.turn === turn) u.error = e.message.includes('未接入') ? '表情库未启动。请重新启动后再试。' : e.message; }
   if (u.turn === turn) u.loading = false;
   app.draw();
 }
@@ -37,7 +36,7 @@ async function review(app, state, intent, done) {
   const ok = await app.run('sticker', async () => {
     let out;
     try { out = await app.api('review-sticker', {room, key: item.id, state, intent}); }
-    catch (e) { throw e.message === '请检查参数格式' ? Error('没有改成，这张在这个群有限制。') : e; }
+    catch (e) { throw e.message === '请检查参数格式' ? Error('无法更改。此表情在该群聊中受限。') : e; }
     const at = u.items.indexOf(item);
     if (state === 'removed') { u.items = u.items.filter(x => x !== item); u.side = u.items[at]?.id || u.items.at(-1)?.id || null; }
     else u.items = u.items.map(x => x === item ? {...x, ...out} : x);
@@ -49,38 +48,38 @@ async function review(app, state, intent, done) {
 function wall(app) {
   const u = app.ui, S = app.S, shelf = u.shelf || 'all', items = u.items, left = items ? u.total - items.filter(x => on(x, shelf)).length : 0;
   const rooms = S.rooms || [];
-  if (!rooms.length) return group('她的图库', empty('还没有群', '接上 QQ 群以后，她收的表情会挂在这里。'));
-  const pick = rooms.length > 1 ? html`<select class="pick" data-change="room" aria-label="看哪个群的图库">${rooms.map(r => html`<option value="${r.room}"${attr('selected', r.room === app.room)}>${r.alias}</option>`)}</select>` : html`<small>${rooms[0].alias}</small>`;
-  const shelves = u.stats ? html`<div class="seg shelves" role="radiogroup" aria-label="看哪些">${SHELVES.map(([id, name, n]) => html`<label><input type="radio" name="shelf" value="${id}" data-change="shelf"${attr('checked', id === shelf)}><span>${name} <small class="num">${u.stats[n]}</small></span></label>`)}</div>` : '';
-  const body = u.error && !items ? empty('没读到她的图库', u.error, button('再试一次', 'reload')) : !items ? waiting('正在翻她的图库…')
+  if (!rooms.length) return group('表情库', empty('暂无群聊', '加入群聊后，收集的表情将显示在这里。'));
+  const pick = rooms.length > 1 ? html`<select class="pick" data-change="room" aria-label="选择群聊">${rooms.map(r => html`<option value="${r.room}"${attr('selected', r.room === app.room)}>${r.alias}</option>`)}</select>` : html`<small>${rooms[0].alias}</small>`;
+  const shelves = u.stats ? html`<div class="seg shelves" role="radiogroup" aria-label="筛选">${SHELVES.map(([id, name, n]) => html`<label><input type="radio" name="shelf" value="${id}" data-change="shelf"${attr('checked', id === shelf)}><span>${name} <small class="num">${u.stats[n]}</small></span></label>`)}</div>` : '';
+  const body = u.error && !items ? empty('无法载入表情库', u.error, button('重试', 'reload')) : !items ? waiting('正在载入…')
     : !items.length ? empty(...NONE[shelf]) : html`<div class="stickers">${items.map(x => html`<button type="button" class="sticker ${x.usable ? '' : 'idle'}" data-key="${x.id}" data-do="pick" data-arg="${x.id}"${attr('aria-pressed', u.side === x.id, 'true')} aria-label="${caption(x)}">
         <span class="art">${found(local(x.url)) ? html`<img src="${local(x.url)}" alt="" loading="lazy" decoding="async" data-fallback>` : ''}</span><b class="cut">${caption(x)}</b></button>`)}</div>`;
-  return html`<section class="group" data-key="wall"><header><h2>她的图库</h2>${pick}</header>${shelves}${body}
-    ${items && left > 0 ? html`<p class="more">${button(`再看 ${Math.min(PAGE, left)} 张`, 'more', '', {busy: u.loading})}${u.error ? html`<span class="said err" role="alert">${u.error}</span>` : ''}</p>` : ''}
-    ${u.stats?.total ? html`<footer>${u.stats.learned ? `在群里收了 ${u.stats.learned} 张` : ''}${u.stats.learned && u.stats.legacy ? '，' : ''}${u.stats.legacy ? `原来就有 ${u.stats.legacy} 张` : ''}。${u.guarded ? '这个群以前定过限制，收到的只在这里用。' : ''}</footer>` : ''}</section>`;
+  return html`<section class="group" data-key="wall"><header><h2>表情库</h2>${pick}</header>${shelves}${body}
+    ${items && left > 0 ? html`<p class="more">${button(`显示其余 ${Math.min(PAGE, left)} 张`, 'more', '', {busy: u.loading})}${u.error ? html`<span class="said err" role="alert">${u.error}</span>` : ''}</p>` : ''}
+    ${u.stats?.total ? html`<footer>${u.stats.learned ? `已收集 ${u.stats.learned} 张` : ''}${u.stats.learned && u.stats.legacy ? '，' : ''}${u.stats.legacy ? `导入 ${u.stats.legacy} 张` : ''}。${u.guarded ? '此群聊已设限制，收集的表情仅在这里使用。' : ''}</footer>` : ''}</section>`;
 }
 
-const got = at => at + (/\d$/.test(at) ? ' ' : '') + '收的';
+const got = at => at + (/\d$/.test(at) ? ' ' : '') + '收集';
 function details(app) {
   const u = app.ui, x = u.items?.find(i => i.id === u.side), busy = app.note('sticker').busy;
   if (!x) return null;
-  const line = x.locked ? x.reason || '这个群不能用这张。' : x.usable ? `想表达「${x.intent}」的时候，她会挑这张。` : x.state === 'disabled' ? '她不会发这张。'
-    : x.auto_reviewable ? '还没轮到。她认出情绪以后才会用。' : '她没看出是什么情绪，只收着，不会发。';
+  const line = x.locked ? x.reason || '无法在此群聊中使用。' : x.usable ? `用于表达“${x.intent}”。` : x.state === 'disabled' ? '已停用，不会发送。'
+    : x.auto_reviewable ? '等待识别。识别情绪后即可使用。' : '无法识别情绪，仅保留，不会发送。';
   return html`${sideBar(caption(x))}
-    <div class="big-art">${found(local(x.url)) ? html`<img data-key="art-${x.id}" src="${local(x.url)}" alt="这张表情" data-fallback>` : ''}</div>
-    <p class="about">${line}${x.still ? '原图会动，她发的是其中一帧。' : ''}</p>
-    ${x.usable && !x.locked ? html`<fieldset class="moods"${attr('disabled', busy)}><legend>它在说</legend>${u.intents.map(m => html`<label><input type="radio" name="mood" value="${m}" data-change="mood"${attr('checked', m === x.intent)}><span>${m}</span></label>`)}</fieldset>` : ''}
+    <div class="big-art">${found(local(x.url)) ? html`<img data-key="art-${x.id}" src="${local(x.url)}" alt="表情详情" data-fallback>` : ''}</div>
+    <p class="about">${line}${x.still ? '原图为动态图片，发送时使用其中一帧。' : ''}</p>
+    ${x.usable && !x.locked ? html`<fieldset class="moods"${attr('disabled', busy)}><legend>含义</legend>${u.intents.map(m => html`<label><input type="radio" name="mood" value="${m}" data-change="mood"${attr('checked', m === x.intent)}><span>${m}</span></label>`)}</fieldset>` : ''}
     <p class="said-line">${said(app, 'sticker')}</p>
-    <div class="side-acts">${x.restorable && !x.locked ? button('重新用起来', 'back-in-use', '', {cls: 'go', disabled: busy}) : ''}${x.state !== 'disabled' ? button('停用', 'retire', '', {disabled: busy}) : ''}${button('移出这个群', 'remove', '', {cls: 'bad', disabled: busy})}</div>
-    <p class="about sub">${x.source === 'legacy' ? '原来就有的' : got(when(x.created, app.now, app.zone))}，改动只影响这个群。</p>`;
+    <div class="side-acts">${x.restorable && !x.locked ? button('重新启用', 'back-in-use', '', {cls: 'go', disabled: busy}) : ''}${x.state !== 'disabled' ? button('停用', 'retire', '', {disabled: busy}) : ''}${button('从此群聊移除', 'remove', '', {cls: 'bad', disabled: busy})}</div>
+    <p class="about sub">${x.source === 'legacy' ? '导入的表情' : got(when(x.created, app.now, app.zone))}，更改仅影响此群聊。</p>`;
 }
 
 function collecting(app) {
   const S = app.S, waits = app.ui.stats?.auto_reviewable, most = Math.min(10, Math.floor((S.settings.daily || 0) / 8));
-  return group('收新表情', html`${toggle(app, 'controls.collect', '自己收群友发的表情', {sub: '收进那个群的图库，只在那个群用。'})}
-    ${toggle(app, 'controls.review', '自己认是什么情绪', {disabled: !S.controls.collect, sub: S.controls.collect ? `${most ? `空闲的时候认，一天最多 ${most} 张。` : '每日额度太小，现在不认。'}${waits ? `还有 ${waits} 张在等。` : ''}` : '先打开上面那项。'})}
-    ${S.mediaPaused ? link('settings/system', '表情处理暂停着', '去恢复', {sub: '新收的先不认，也就不会用。'}) : ''}
-    ${S.settings.auto === false && S.controls.review ? link('her/memory', '她现在不学新东西', '去打开', {sub: '「记忆」里关着，所以不认新表情。'}) : ''}`, {key: 'collecting'});
+  return group('收集表情', html`${toggle(app, 'controls.collect', '自动收集', {sub: '收集群友发送的表情，仅在该群聊中使用。'})}
+    ${toggle(app, 'controls.review', '自动识别情绪', {disabled: !S.controls.collect, sub: S.controls.collect ? `${most ? `空闲时识别，每天最多 ${most} 张。` : '每日额度不足，已暂停识别。'}${waits ? `另有 ${waits} 张待识别。` : ''}` : '需要先打开“自动收集”。'})}
+    ${S.mediaPaused ? link('settings/system', '表情处理已暂停', '前往恢复', {sub: '新收集的表情暂不识别或使用。'}) : ''}
+    ${S.settings.auto === false && S.controls.review ? link('her/memory', '自动学习已关闭', '前往打开', {sub: '打开“记忆”中的“自动学习”后，才会识别新表情。'}) : ''}`, {key: 'collecting'});
 }
 
 export default {
@@ -89,7 +88,7 @@ export default {
   view(app) {
     const now = app.S.controls.stickers;
     return {side: details(app), body: html`<div class="page wide">
-      ${group('', segments(app, 'controls.stickers', '多久发一张', USE, {sub: (app.mate ? MATE_NOTE : OLD_NOTE)[now]}), {key: 'use', note: '私聊里她不发表情。'})}
+      ${group('', segments(app, 'controls.stickers', '发送频率', USE, {sub: USE_NOTE[now]}), {key: 'use', note: '仅适用于群聊。私聊中不发送表情。'})}
       ${wall(app)}
       ${collecting(app)}
     </div>`};
@@ -103,9 +102,9 @@ export default {
     pick: (app, el) => { app.notes.delete('sticker'); app.ui.side = app.ui.side === el.dataset.arg ? null : el.dataset.arg; app.draw(); },
     mood: (app, el) => review(app, 'approved', el.value, '已保存').then(ok => { if (!ok) app.draw(); }),
     retire: app => review(app, 'disabled', '', '已停用'),
-    'back-in-use': app => review(app, 'approved', app.ui.items.find(x => x.id === app.ui.side)?.intent || '', '又能用了'),
+    'back-in-use': app => review(app, 'approved', app.ui.items.find(x => x.id === app.ui.side)?.intent || '', '已启用'),
     remove: async app => {
-      if (await app.confirm({title: '把这张移出这个群？', text: '她在这个群不会再发，以后再看到也不会收。别的群不受影响。移出后不能恢复。', yes: '移出', bad: true})) review(app, 'removed', '', '已移出');
+      if (await app.confirm({title: '要从此群聊移除这个表情吗？', text: '移除后不会再在此群聊中发送或收集。其他群聊不受影响。此操作无法撤销。', yes: '移除', bad: true})) review(app, 'removed', '', '已移除');
     },
   },
 };

@@ -29,8 +29,8 @@ function slots(app) {
 }
 /** The time a row really holds: its own, or the saved one while what is typed cannot be used. */
 const holds = r => r.wrong ? r.saved?.[0] : r.at;
-const check = (rows, r) => !r.at ? '填一个时间，比如 08:30。' : !TIME.test(r.at) ? '看不懂这个时间，写成 08:30 这样。'
-  : rows.some(o => o !== r && holds(o) === r.at) ? `${r.at} 已经有一段了，换个时间。` : '';
+const check = (rows, r) => !r.at ? '请输入时间，例如 08:30。' : !TIME.test(r.at) ? '请使用 08:30 这样的格式。'
+  : rows.some(o => o !== r && holds(o) === r.at) ? `${r.at} 已有安排，请选择其他时间。` : '';
 
 async function commit(app, r) {
   const u = app.ui, rows = u.rows;
@@ -51,15 +51,15 @@ function slot(app, r, time) {
   const rows = app.ui.rows, S = app.S, own = app.ui.mark === r.id, part = !r.wrong && !r.fresh && pieces(S.settings.schedule).find(p => p.at === r.at);
   const now = part && pieces(S.settings.schedule).some(p => p.at === r.at && minutes(time) >= p.from && minutes(time) < p.to);
   const names = Object.entries(S.phases || {});
-  const trouble = r.wrong || r.failed && (app.note(PATH).error ? '没有存上，时间还是原来的。' + app.note(PATH).error : '没有存上。');
+  const trouble = r.wrong || r.failed && (app.note(PATH).error ? '无法保存，时间未更改。' + app.note(PATH).error : '无法保存。');
   return html`<div class="row slot ${now ? 'now' : ''}" data-key="${r.id}">
     <i class="tint" style="background:var(--${r.phase})"></i>
-    <input class="input num" inputmode="numeric" data-change="slot-time" data-arg="${r.id}" value="${r.at}" placeholder="08:30" maxlength="8" aria-label="几点开始"${attr('aria-invalid', r.wrong, 'true')} autocomplete="off">
-    <span class="main sub">${part ? html`${now ? html`<b>现在</b>` : ''}到 ${part.until}，${span(minutes(part.at), minutes(part.until))}` : r.fresh && !r.wrong ? '填好时间就加上' : ''}</span>
+    <input class="input num" inputmode="numeric" data-change="slot-time" data-arg="${r.id}" value="${r.at}" placeholder="08:30" maxlength="8" aria-label="开始时间"${attr('aria-invalid', r.wrong, 'true')} autocomplete="off">
+    <span class="main sub">${part ? html`${now ? html`<b>现在</b>` : ''}至 ${part.until}，${span(minutes(part.at), minutes(part.until))}` : r.fresh && !r.wrong ? '输入时间后添加' : ''}</span>
     ${own && !trouble ? said(app, PATH) : ''}
-    <select class="pick" data-change="slot-phase" data-arg="${r.id}" aria-label="${r.at || '这段'}做什么">${names.map(([id, name]) => html`<option value="${id}"${attr('selected', id === r.phase)}>${name}</option>`)}</select>
-    <button type="button" class="drop" data-do="slot-drop" data-arg="${r.id}" aria-label="删掉 ${r.at || '这段'}" title="${rows.length > 1 ? '删掉' : '至少留一段'}"${attr('disabled', rows.length < 2)}>${icon('close')}</button>
-    ${trouble ? html`<p class="bad-text" role="alert">${trouble}${r.failed ? text('再存一次', 'slot-again', r.id) : ''}</p>` : ''}
+    <select class="pick" data-change="slot-phase" data-arg="${r.id}" aria-label="${r.at || '此时段'}的状态">${names.map(([id, name]) => html`<option value="${id}"${attr('selected', id === r.phase)}>${name}</option>`)}</select>
+    <button type="button" class="drop" data-do="slot-drop" data-arg="${r.id}" aria-label="删除 ${r.at || '此时段'}" title="${rows.length > 1 ? '删除' : '至少保留一个时段'}"${attr('disabled', rows.length < 2)}>${icon('close')}</button>
+    ${trouble ? html`<p class="bad-text" role="alert">${trouble}${r.failed ? text('重试', 'slot-again', r.id) : ''}</p>` : ''}
   </div>`;
 }
 
@@ -69,17 +69,17 @@ function headline(app, time) {
   const here = day.findIndex(p => minutes(time) >= p.from && minutes(time) < p.to);
   const next = [...day.slice(here + 1), ...day.slice(0, here)].find(p => p.phase !== day[here].phase);
   const name = p => S.phases?.[p?.phase] || '';
-  if (late > app.now) return ['暂时在线', `到 ${clock(late, app.zone)} 都不睡，然后按作息来。`];
-  if (!next) return [phaseText(S), '一整天都是这样。'];
-  return S.schedulePhase === 'sleep' ? [phaseText(S), `${next.at} 醒。`] : [phaseText(S), next.phase === 'sleep' ? `${next.at} 去睡觉。` : `到 ${next.at}，然后${name(next)}。`];
+  if (late > app.now) return ['临时在线', `在线至 ${clock(late, app.zone)}，之后恢复作息。`];
+  if (!next) return [phaseText(S), '全天保持此状态。'];
+  return S.schedulePhase === 'sleep' ? [phaseText(S), `${next.at} 醒来。`] : [phaseText(S), next.phase === 'sleep' ? `${next.at} 入睡。` : `至 ${next.at}，之后${name(next)}。`];
 }
 
 function awake(app, time) {
   const until = app.S.onlineOverride?.until || 0, busy = app.note('online').busy;
-  if (until > app.now) return row(`在线到 ${clock(until, app.zone)}`, html`${said(app, 'online')}${button('现在结束', 'online', 0, {disabled: busy})}`, {sub: '到点她自己回到作息里。', key: 'online'});
+  if (until > app.now) return row(`在线至 ${clock(until, app.zone)}`, html`${said(app, 'online')}${button('立即结束', 'online', 0, {disabled: busy})}`, {sub: '结束后自动恢复作息。', key: 'online'});
   const starts = app.S.settings.schedule.map(([at]) => at).sort(), next = starts.find(at => at > time) || starts[0];
-  return row('让她暂时在线', html`${said(app, 'online')}<span class="acts">${[[1, '1 小时'], [3, '3 小时'], ['next', '到 ' + next]].map(([v, t]) => button(t, 'online', v, {disabled: busy}))}</span>`,
-    {sub: `这段时间她不睡${app.S.settings.share ? '，也会主动分享' : ''}。`, key: 'online', cls: 'online'});
+  return row('临时在线', html`${said(app, 'online')}<span class="acts">${[[1, '1 小时'], [3, '3 小时'], ['next', '到 ' + next]].map(([v, t]) => button(t, 'online', v, {disabled: busy}))}</span>`,
+    {sub: `在此期间保持清醒${app.S.settings.share ? '，并可主动分享' : ''}。`, key: 'online', cls: 'online'});
 }
 
 export default {
@@ -95,12 +95,12 @@ export default {
         ${tide(app, time, S.phases || {})}
         ${awake(app, time)}
       </div></section>
-      ${group('一天怎么过', html`${rows.map(r => slot(app, r, time))}
-        <div class="row" data-key="slot-more">${button('加一段', 'slot-add', '', {disabled: rows.length >= MOST})}<span class="main sub">${rows.length >= MOST ? `最多 ${MOST} 段。` : ''}</span></div>`,
+      ${group('每日安排', html`${rows.map(r => slot(app, r, time))}
+        <div class="row" data-key="slot-more">${button('添加时段', 'slot-add', '', {disabled: rows.length >= MOST})}<span class="main sub">${rows.length >= MOST ? `最多 ${MOST} 个时段。` : ''}</span></div>`,
       {key: 'slots', aside: html`${app.ui.mark === 'all' ? said(app, PATH) : ''}${changed ? text('恢复默认', 'slot-first') : ''}`,
-        note: html`她睡着时在群里不说话${app.mate ? '，有人叫她，醒来一刻钟内会补上' : ''}。休息和闲聊的时候才会主动分享。私聊不看作息，什么时候都会回。`})}
-      ${group('按哪里的时间', html`<button type="button" class="row" data-do="city"><span class="main">${city}<small>${land ? land + '，' : ''}${app.zone}</small></span>${said(app, 'settings.timezone')}<span class="value num">${time}</span>${icon('go', 'go')}</button>`,
-        {key: 'zone', note: app.mate ? '作息和工作台里的时间都跟着它。她在聊天里说几点，一直按北京时间。' : '作息和工作台里的时间都跟着它。'})}
+        note: html`睡眠时不在群聊中发言，醒来后约 15 分钟内回复期间提到她的消息。仅在休息和闲聊时段主动分享。私聊不受作息影响。`})}
+      ${group('时区', html`<button type="button" class="row" data-do="city"><span class="main">${city}<small>${land ? land + '，' : ''}${app.zone}</small></span>${said(app, 'settings.timezone')}<span class="value num">${time}</span>${icon('go', 'go')}</button>`,
+        {key: 'zone', note: '用于作息和工作台中显示的时间。聊天中提到的时间始终为北京时间。'})}
     </div>`};
   },
   painted(app, el) {
@@ -137,7 +137,7 @@ export default {
       at?.animate({background: ['var(--fill-press)', 'transparent']}, {duration: 1400, easing: 'ease-out'});
     },
     'slot-first': async app => {
-      if (!await app.confirm({title: '恢复原来的作息？', text: `换回最初的 ${app.S.defaults.schedule.length} 段，你改过的时间不会留下。`, yes: '恢复默认'})) return;
+      if (!await app.confirm({title: '要恢复默认作息吗？', text: `将恢复为默认的 ${app.S.defaults.schedule.length} 个时段，当前安排会被替换。`, yes: '恢复默认'})) return;
       app.ui.mark = 'all';
       if (await app.save(PATH, structuredClone(app.S.defaults.schedule))) { app.ui.rows = null; app.draw(); }
     },

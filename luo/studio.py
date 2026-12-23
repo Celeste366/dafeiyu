@@ -107,7 +107,7 @@ def validate_settings(current,patch):
     check(not s['searchModel'] or api_profiles.model_id(s['searchModel']),'请检查搜索模型 ID。')
     number(s['writerSeconds'],5,40)
     if s['replyLength']!='auto':number(s['replyLength'],6,60)
-    check(type(s['tastes']) is list and len(s['tastes'])<=60,'口味最多 60 条')
+    check(type(s['tastes']) is list and len(s['tastes'])<=60,'喜好最多 60 条')
     tastes=[]
     for item in s['tastes']:
         check(type(item) is dict and set(item)=={'topic','stance'})
@@ -128,7 +128,7 @@ def validate_settings(current,patch):
     check(re.fullmatch(r'[\w·-]{1,12}',string(s['name'],12)),'昵称应为 1 到 12 个汉字、字母或数字')
     check(s['name']=='大肥鱼','正式版昵称固定为大肥鱼')
     s['persona']=string(s['persona'],900)
-    check(s['persona']==voice.CHARACTER or owner_info.name not in s['persona'],f'请将与{owner_info.name}的关系保留在独立设定里')
+    check(s['persona']==voice.CHARACTER or owner_info.name not in s['persona'],f'请将与{owner_info.name}有关的内容写在“与主人的关系”中')
     number(s['daily'],0,2000)
     number(s['tokens'],0,8000000)
     for attr in ('join','bridge'):
@@ -549,7 +549,7 @@ class Studio:
         """Bind reads to the job initiator. A background job has no active write target."""
         broker=self._broker()
         if broker is None:
-            return {'status':'unavailable','message':'QQ 通道尚未启动'}
+            return {'status':'unavailable','message':'QQ 连接尚未启动'}
         ctx={'kind':'private','room':'','peer':'','message':'','bot':str(getattr(self,'bot','') or '')}
         from . import qq_policy
         if type(action) is str and qq_policy.is_read(action):
@@ -593,18 +593,18 @@ class Studio:
 
     def _ws_confirm(self,request_id,allow,scope=None):
         broker=self._broker()
-        check(broker is not None,'QQ 通道尚未启动',409)
+        check(broker is not None,'QQ 连接尚未启动',409)
         check(type(request_id) is str and type(allow) is bool and scope in (None,'all'))
         row=next((r for r in broker.snapshot().get('requests',[]) if r.get('id')==request_id),None)
-        check(row and broker.confirm(request_id,allow,scope),'这条待办已处理或已失效',409)
+        check(row and broker.confirm(request_id,allow,scope),'此请求已处理或已失效',409)
         if allow and self.dev:
             self.dev.notify_grant(row['action'])
 
     def _ws_revoke(self,action,scope):
         broker=self._broker()
-        check(broker is not None,'QQ 通道尚未启动',409)
+        check(broker is not None,'QQ 连接尚未启动',409)
         check(type(action) is str and type(scope) is str and len(action)<=80 and len(scope)<=28)
-        check(broker.revoke(action,scope),'这项授权已不存在',409)
+        check(broker.revoke(action,scope),'此权限已撤销',409)
 
     def _ws_hooks(self,ws):
         names=set()
@@ -676,7 +676,7 @@ class Studio:
                  limits=self._ws_limits(),overlay_default='')
         if not out['available']:
             out['reason']=('还没有完成 QQ 接入，工坊会在接入后启动。' if not getattr(self,'plan',None)
-                           else '工坊没有启动成功，请检查数据目录和 git。')
+                           else '学习功能启动失败，请检查数据目录和 git。')
             out['updates']=dict(available=False,patches=[])
             return out
         snap=dev.snapshot()
@@ -707,7 +707,7 @@ class Studio:
         """Approving runs the full test suite and deploying installs a release: neither may hold the page lock."""
         busy=self.__dict__.setdefault('_ws_busy',{})
         notes=self.__dict__.setdefault('_ws_notes',{})
-        check(patch_id not in busy,'这个补丁正在处理，请稍等',409)
+        check(patch_id not in busy,'此更新正在处理，请稍候',409)
         busy[patch_id]=label
         notes.pop(patch_id,None)
         def run():
@@ -741,12 +741,12 @@ class Studio:
             return dict(self._ws_state(set(opened)),message=message)
         if route=='ws-limits':
             try:from . import limits
-            except ImportError:raise Problem('回合上限设置还没有就绪',409) from None
+            except ImportError:raise Problem('处理限制尚未就绪',409) from None
             check(type(p.get('patch')) is dict and p['patch'])
             try:limits.save(self.home,p['patch'])
             except ValueError as err:raise Problem('上限超出范围：'+str(err)[:120]) from None
             return dict(self._ws_state(set(opened)),message='已保存，下一轮对话起生效')
-        check(ws and dev,'工坊没有启动',409)
+        check(ws and dev,'学习功能未启动',409)
         try:
             if route=='ws-file':
                 path=string(p.get('path'),300)
@@ -762,29 +762,29 @@ class Studio:
                 message='已交给她，任务 '+job
             elif route=='ws-bonus':
                 tokens=p.get('tokens')
-                check(type(tokens) is int and 0<=tokens<=20_000_000,'临时加额应在 0 到 2000 万 token 之间')
+                check(type(tokens) is int and 0<=tokens<=20_000_000,'临时额度应在 0 到 2000 万 token 之间')
                 dev.add_bonus(tokens)
                 message='今天的自我迭代额度已临时加 %s token，明天恢复常规上限' % format(tokens,',') if tokens else '已撤销今天的临时加额'
             elif route=='ws-retry':
-                check(type(p.get('id')) is str and dev.retry(p['id']),'这个任务正在进行或不存在',409)
+                check(type(p.get('id')) is str and dev.retry(p['id']),'此任务正在进行或不存在',409)
                 message='已重新排队，马上开始'
             elif route=='ws-repair':
                 sig,op=p.get('signature'),p.get('op')
                 check(type(sig) is str and len(sig)<=200 and op in ('retry','resolve'))
                 if op=='retry':
-                    check(dev.reset_repair(sig),'没有这条修复记录',409)
+                    check(dev.reset_repair(sig),'找不到此修复记录',409)
                     dev.scan_incidents()
                     message='已重置次数，她会再修一次'
                 else:
-                    check(dev.drop_repair(sig),'没有这条修复记录',409)
+                    check(dev.drop_repair(sig),'找不到此修复记录',409)
                     message='已标为处理完，不再自动修'
             elif route=='ws-incident':
                 iid=p.get('id')
-                check(type(iid) is str and len(iid)<=80 and ws.resolve_incident(iid),'这条故障已处理或不存在',409)
+                check(type(iid) is str and len(iid)<=80 and ws.resolve_incident(iid),'此故障已处理或不存在',409)
                 message='已标为处理完'
             elif route=='ws-rollback':
                 u=getattr(self,'updates',None)
-                check(u is not None,'回退控制还没有就绪',409)
+                check(u is not None,'恢复功能尚未就绪',409)
                 try:
                     out=u.rollback_now()
                 except ValueError as err:
@@ -792,13 +792,13 @@ class Studio:
                 message=('看门狗正在退回 '+out['to']+'，约半分钟后恢复' if out['mode']=='probation'
                          else '正在退回上一版 '+out['to']+'，约一分钟后恢复；页面会短暂打不开')
             elif route=='ws-cancel':
-                check(type(p.get('id')) is str and dev.cancel(p['id']),'这个任务已经结束或不存在',409)
+                check(type(p.get('id')) is str and dev.cancel(p['id']),'此任务已结束或不存在',409)
                 message='已取消；正在进行的一步做完就停'
             elif route=='ws-revert':
                 name,version,kind=p.get('name'),p.get('version'),p.get('kind','tool')
                 check(type(name) is str and kind in ('tool','hook') and (version is None or type(version) is int and 0<=version<=100000))
                 result=(ws.revert if kind=='tool' else ws.revert_hook)(name,version)
-                check(result.get('ok'),str(result.get('output') or '没有回退')[:200],409)
+                check(result.get('ok'),str(result.get('output') or '未恢复')[:200],409)
                 message='已下架' if result.get('version')==0 else '已回退到 v'+str(result['version'])
             elif route=='ws-overlay':
                 text=p.get('text')
@@ -815,21 +815,21 @@ class Studio:
                 message='已保存'
             elif route=='ws-restart':
                 u=getattr(self,'updates',None)
-                check(u is not None,'重启控制还没有就绪',409)
+                check(u is not None,'重新启动功能尚未就绪',409)
                 waiting=(u.restart_info() or {}).get('waiting')
                 u.restart_now()
                 message=('正在重启进入新版本，约半分钟后恢复；看门狗会观察 10 分钟' if waiting
                          else '正在重启，约半分钟后恢复')+('；正在想的回复这次会放弃' if not self._ws_idle() else '')
             elif route in ('ws-update-request','ws-update-approve','ws-update-deploy'):
                 u=getattr(self,'updates',None)
-                check(u is not None,'改自己的更新流程还没有就绪',409)
+                check(u is not None,'代码更新功能尚未就绪',409)
                 patch_id=p.get('patch_id')
                 check(type(patch_id) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}',patch_id))
                 state=u.status(patch_id).get('state')
                 if route=='ws-update-approve':
                     allow=p.get('allow')
                     check(type(allow) is bool)
-                    check(state=='waiting_owner','这个补丁已不在等你决定',409)
+                    check(state=='waiting_owner','此更新已处理',409)
                     if allow:
                         self._ws_background(patch_id,'testing',lambda:self._ws_approve_and_deploy(patch_id))
                         message='已同意，正在跑全量测试；通过后自动安装，空闲时重启'
@@ -837,17 +837,17 @@ class Studio:
                         u.approve(patch_id,False)
                         message='已拒绝，线上不变'
                 elif route=='ws-update-request':
-                    check(state in ('','tests_failed','install_failed','aborted',None),'这个补丁已经在流程里',409)
+                    check(state in ('','tests_failed','install_failed','aborted',None),'此更新正在处理',409)
                     self._ws_background(patch_id,'testing',lambda:u.request(patch_id))
                     message='已提交测试'
                 else:
-                    check(state=='ready','只有测试通过的补丁才能安装',409)
+                    check(state=='ready','仅可安装已通过测试的更新',409)
                     self._ws_background(patch_id,'deploying',lambda:u.deploy(patch_id))
                     message='正在安装；空闲时重启，看门狗观察 10 分钟，不过就自动回滚'
             else:
-                raise Problem('无此操作',404)
+                raise Problem('不支持此操作',404)
         except (DevError,WorkshopError) as err:
-            raise Problem(str(err)[:300] or '操作没有完成',409) from None
+            raise Problem(str(err)[:300] or '操作未完成',409) from None
         return dict(self._ws_state(set(opened)),message=message)
     # --- end W6b ---------------------------------------------------------------
 
@@ -1148,7 +1148,7 @@ class Studio:
                 elif route=='forge-poke-mode':f.mode(p.get('mode'))
                 elif route=='forge-revert':f.revert(p.get('key'),p.get('version'))
                 elif route=='forge-request':f.request(p.get('key'),p.get('title'),p.get('spec'),p.get('examples'))
-                else:raise Problem('无此操作',404)
+                else:raise Problem('不支持此操作',404)
                 return self.state(room)
             except forge.Refused as err:
                 raise Problem(str(err),409) from None
@@ -1203,7 +1203,7 @@ class Studio:
             if route=='model-options':
                 check(self.links,'请先检查本机模型连接',409)
                 try:return controls.options(self)
-                except Exception:raise Problem('没有取到模型列表，请检查授权和连接。',503)
+                except Exception:raise Problem('无法载入模型列表，请检查授权和连接。',503)
             if route in ('controls','api-profile'):
                 check(p['version']==controls.version(self.controls),'设置已被更新，请刷新后再改。',409)
                 before=self.controls
@@ -1236,14 +1236,14 @@ class Studio:
                 self.moderator.toggle(p['enabled'])
                 self.live.revoke()
             elif route=='release-mute':
-                check(self.moderator.release(room,string(p['id'],80)),'归属或权限已改变，未提交解除。',409)
+                check(self.moderator.release(room,string(p['id'],80)),'权限已更改，未解除禁言。',409)
             else:
                 with closing(_conn(self.path)) as db,db:
                     if route=='diary-clear':cards.clear_diary(db,room)
                     elif route=='card':
                         speaker=string(p['speaker'],48)
                         uid=self.directory.uid(db,room,speaker)
-                        check(uid,'这位群友的资料已变化，请重新打开',409)
+                        check(uid,'此成员的资料已更改，请重新打开',409)
                         problem=card_page.change(db,room,uid,p.get('op'),p,int(time.time()))
                         check(not problem,problem or '',409)
                     elif route in ('forget','amend'):
@@ -1251,8 +1251,8 @@ class Studio:
                         speaker=string(p['speaker'],48)
                         _,mapping,_=self.directory._people(db,room)
                         uid=next((u for u,k in mapping.items() if k==speaker and u!=self.bot),None)
-                        if route=='forget':check(uid and biography.forget(db,room,uid,string(p['id'],48)),'记忆已过期或已变更',409)
-                        else:check(uid and biography.amend(db,room,uid,p['value'],int(time.time()),p['previous']),'备注已变化或含不适合保存的字段，请核对后再试',409)
+                        if route=='forget':check(uid and biography.forget(db,room,uid,string(p['id'],48)),'此记录已过期或已更改',409)
+                        else:check(uid and biography.amend(db,room,uid,p['value'],int(time.time()),p['previous']),'备注已更改或包含不宜保存的内容，请核对后重试',409)
                     else:
                         check(evolution.retire(db,room,string(p['id'],48),int(time.time())),'调整已变化',409)
                 self.live.revoke(room)
@@ -1312,13 +1312,13 @@ class Studio:
                     return self.links.rpc('authorize')
                 return self.state(room)
             except Exception:
-                raise Problem('连接暂不可用，请检查本机模型服务或 SnowLuma。',503) from None
+                raise Problem('连接暂不可用，请检查模型服务或 SnowLuma。',503) from None
         if route=='state':
-            check(not room or room in self.rooms,'该群已不在授权范围内，请重新打开工作台',409)
+            check(not room or room in self.rooms,'无法访问此群聊，请重新打开工作台',409)
             return self.state(room)
         if route=='settings':
             # A new name for the owner counts from the next start, and a persona with that name in it would prevent it.
-            check(not self.plan or 'persona' not in p['patch'] or liveconfig.exists_unchanged(self.home,self.plan),'她正在重启，稍后再改',409)
+            check(not self.plan or 'persona' not in p['patch'] or liveconfig.exists_unchanged(self.home,self.plan),'正在重新启动，请稍后再更改',409)
             before=self.settings
             self._save_settings(p['patch'])
             stopped=before['auto'] and not self.settings['auto']
@@ -1375,7 +1375,7 @@ class Studio:
         elif route=='media-pause':
             paused=p.get('paused')
             check(type(paused) is bool)
-            check(self.live and not self.halt.is_set(),'表情后台暂不可用',409)
+            check(self.live and not self.halt.is_set(),'表情功能暂不可用',409)
             self._save_manual(mediaPaused=paused)
         elif route=='online-override':
             hours=p.get('hours')
@@ -1391,12 +1391,12 @@ class Studio:
             mode=p['mode']
             check(mode in ('auto','off','frozen','rollback'))
             if mode=='rollback':
-                check(self.live.snapshot(room)['learning'].get('canRollback'),'没有可撤销的改变')
+                check(self.live.snapshot(room)['learning'].get('canRollback'),'没有可撤销的更改')
             check(self.live.control(room,mode),'稍后重试',409)
             if mode!='auto':self.forge.invalidate(room)
             self.live.revoke(room)
         else:
-            raise Problem('无此操作',404)
+            raise Problem('不支持此操作',404)
         return self.state(room)
 
     def shutdown(self):
@@ -1474,9 +1474,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             fd=os.open(ROOT/'web'/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             with os.fdopen(fd,'rb') as source:
-                check(stat.S_ISREG(os.fstat(fd).st_mode),'没有这个页面',404)
+                check(stat.S_ISREG(os.fstat(fd).st_mode),'找不到此页面',404)
                 body=source.read()
-        except OSError:raise Problem('没有这个页面',404) from None
+        except OSError:raise Problem('找不到此页面',404) from None
         return self.send(body,kind)
 
     def handle_route(self,post):
@@ -1539,14 +1539,14 @@ class Handler(BaseHTTPRequestHandler):
             if re.fullmatch(r'/ui-[a-z0-9-]+\.(mjs|css|webp|png)',self.path):
                 name=self.path[1:]
                 return self._asset(name,dict(mjs='text/javascript',css='text/css',webp='image/webp',png='image/png')[name.rsplit('.',1)[1]])
-            check(self.path in files,'没有这个页面',404)
+            check(self.path in files,'找不到此页面',404)
             name,kind=files[self.path]
             body=(ROOT/'web'/name).read_bytes()
             if name=='index.html':
                 body=body.replace(b'__CSRF__',self._csrf().encode()).replace(b'__VIEWER__',self.viewer.encode())
                 body=body.replace(b'<!--SEA-->',(ROOT/'web/sea.svg').read_bytes())
             return self.send(body,kind)
-        check(self.path.startswith('/api/'),'无此操作',404)
+        check(self.path.startswith('/api/'),'不支持此操作',404)
         self._origin(web=True)
         return self.send(self._action(self.path[5:],self._json()))
 

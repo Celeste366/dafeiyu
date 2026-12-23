@@ -42,7 +42,7 @@ await check('only the inbox is read until a contact is opened', async () => {
     const {app, calls} = await openInbox(enabled);
     const {list, body} = privately.view(app);
     has(list, '示例&lt;联系人&gt;');
-    has(body, '选一个人看聊天', '点开之前，不会读取里面的内容');
+    has(body, '选择联系人以查看聊天', '打开前不会读取聊天内容');
     lacks(list, '示例<联系人>', '刷新联系人', '旧版', '已授权联系人', '小满除外');
     assert.deepEqual(calls.splice(0), [['inbox', {}]]);
     app.route.part = contact.id;
@@ -51,7 +51,7 @@ await check('only the inbox is read until a contact is opened', async () => {
     assert.deepEqual(calls, [['inbox', {}], ['private', {id: contact.id}]]);
   }
   const {app, calls} = await openInbox(true, []);
-  has(privately.view(app).body, '还没有人私聊过她');
+  has(privately.view(app).body, '暂无私聊');
   assert.deepEqual(calls, [['inbox', {}]]);
 });
 
@@ -60,12 +60,12 @@ await check('private replies can be paused without reading a conversation', asyn
   has(privately.view(app).tools, '私聊设置');
   privately.actions.side(app, el('set'));
   const on = privately.view(app).side;
-  has(on, '回私聊', '有人来找她才会回，她不会自己去找人');
+  has(on, '回复私聊', '仅回复收到的私聊，不会主动联系他人');
   assert.match(String(on), /<input[^>]*data-change="switch"[^>]* checked/);
   assert.deepEqual(calls.splice(0), [['inbox', {}]]);
   await privately.actions.switch(app, {checked: false});
   const off = privately.view(app).side;
-  has(off, '谁来找她都不回', '重新打开后也不会补回');
+  has(off, '回复私聊', '重新打开后，不会补回关闭期间的消息');
   assert.doesNotMatch(String(off), /<input[^>]*data-change="switch"[^>]* checked/);
   await privately.actions.switch(app, {checked: true});
   assert.deepEqual(calls, [['private-switch', {enabled: false}], ['private-switch', {enabled: true}]]);
@@ -76,20 +76,20 @@ await check('daily limit, all contacts, Beijing reset and shared budget', async 
     const {app, calls} = await openInbox(enabled);
     privately.actions.side(app, el('set'));
     const html = String(privately.view(app).side);
-    has(html, '每个人每天', '限制回多少次');
+    has(html, '每个人每天', '限制回复次数');
     lacks(html, '小满除外', '刷新联系人', '旧版', '已授权联系人');
     const toggle = html.match(/<input[^>]*data-save="settings\.privateDailyLimit"[^>]*>/)?.[0];
     assert(toggle, '缺少开启条数限制的开关');
     assert.equal(/\schecked\b/.test(toggle), enabled);
     if (enabled) {
-      has(html, '北京时间零点重新算');
+      has(html, '按北京时间每天零点重置');
       assert.match(html, /<option value="60"\s+selected(?:="")?>60 次<\/option>/);
     } else {
-      has(html, '只受她每天的总额度限制');
+      has(html, '仍受每日总额度限制');
       lacks(html, 'data-save="settings.privatePerPersonDaily"', '60 次');
     }
     assert.deepEqual(calls, [['inbox', {}]]);
-    has(usage.view(app).body, '群聊、私聊和认表情共用。哪一项先到，都算用完。');
+    has(usage.view(app).body, '由群聊、私聊和表情识别共用。任意一项达到上限后即停止。');
   }
 });
 
@@ -123,7 +123,7 @@ await check('private image retention notice is available before opening anyone',
     const {app} = await openInbox(true, contacts);
     privately.actions.side(app, el('set'));
     const {list, body, side} = privately.view(app);
-    has([list, body, side].join(''), '图片看过就不留');
+    has([list, body, side].join(''), '图片查看后不保存');
   }
 });
 

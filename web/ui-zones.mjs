@@ -50,11 +50,11 @@ function matches(app) {
 
 export function zoneSheet(app) {
   const list = matches(app), busy = app.note('settings.timezone').busy;
-  return html`<h2>她按哪里的时间过</h2>${search('搜城市或国家', 'city-find', app.ui.city || '')}
+  return html`<h2>时区</h2>${search('搜索城市或国家', 'city-find', app.ui.city || '')}
     <div class="cities">${list.map(zone => {
       const {city, land} = place(zone);
       return html`<button type="button" class="item" data-key="${zone}" data-do="city-pick" data-arg="${zone}"${attr('aria-current', zone === app.zone, 'true')}${attr('disabled', busy)}><span class="main"><b>${city}</b><small>${land ? land + '，' : ''}${zone}</small></span><time class="num">${clock(app.now, zone)}</time></button>`;
-    })}${list.length ? '' : html`<div class="empty"><b>没有找到</b>换个城市名，或者用英文搜。</div>`}</div>
+    })}${list.length ? '' : html`<div class="empty"><b>没有结果</b>请尝试其他城市名或英文名称。</div>`}</div>
     <div class="foot">${said(app, 'settings.timezone')}<button type="button" class="btn" data-do="sheet-no">关闭</button></div>`;
 }
 

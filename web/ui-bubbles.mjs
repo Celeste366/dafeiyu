@@ -4,7 +4,7 @@ import {icon} from './ui-icons.mjs';
 import {picture} from './ui-kit.mjs';
 
 const NAMES = {reply: '引用', at: '提及', video: '视频', audio: '语音', file: '文件', card: '分享', poke: '戳一戳', recall: '撤回了一条消息', image: '图片', other: '其他消息'};
-/** Addresses that did not load. The window adds to it, 再试一次 takes them out. */
+/** Addresses that did not load. The window adds to it, 重试 takes them out. */
 export const broken = new Set();
 const LOCAL = /^\/(?:media\/[a-f0-9]{64}|demo-icon\/[0-9]\.svg)$/i, CLIP = /^\/clip\/[a-f0-9]{64}$/i;
 const BILI = /^https:\/\/(?:www\.bilibili\.com\/video\/BV[0-9a-zA-Z]{10}|b23\.tv\/[a-zA-Z0-9_-]{1,36})\/?$/;
@@ -51,10 +51,10 @@ export function words(line, list = parts(line)) {
   return pics && /^(\s*[\[【〔](图片|图像|表情包|表情)[\]】〕]\s*)+$/.test(text) ? '' : text;
 }
 
-const again = src => html`<button type="button" class="text" data-do="reload" data-arg="${src}">再试一次</button>`;
+const again = src => html`<button type="button" class="text" data-do="reload" data-arg="${src}">重试</button>`;
 const attachment = p => html`<span class="file" data-key="${p.url || p.label}">
   ${p.url && !broken.has(p.url) ? raw(`<${p.kind === 'video' ? 'video playsinline' : 'audio'} controls preload="none" data-hold="${p.url}" src="${p.url}"></${p.kind === 'video' ? 'video' : 'audio'}>`) : ''}
-  <span class="file-line">${icon({video: 'play', audio: 'voice', card: 'link', image: 'picture'}[p.kind] || 'file')}<span><b>${p.label}</b>${['video', 'audio'].includes(p.kind) && (!p.url || broken.has(p.url)) ? html`<small>暂时无法播放${p.url ? html` ${again(p.url)}` : ''}</small>` : ''}${p.detail ? html`<small>${p.detail}</small>` : ''}
+  <span class="file-line">${icon({video: 'play', audio: 'voice', card: 'link', image: 'picture'}[p.kind] || 'file')}<span><b>${p.label}</b>${['video', 'audio'].includes(p.kind) && (!p.url || broken.has(p.url)) ? html`<small>无法播放${p.url ? html` ${again(p.url)}` : ''}</small>` : ''}${p.detail ? html`<small>${p.detail}</small>` : ''}
   ${p.link ? html`<a href="${p.link}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在哔哩哔哩打开</a>` : ''}</span></span></span>`;
 
 /** Which line is the last, for a page that stays on it. */
@@ -65,12 +65,12 @@ export const marking = el => { const marked = getSelection(); return Boolean(mar
 /** What one message says. pick: action that opens its details. A bubble is not a <button>, whose words cannot be marked. */
 export function content(line, {pick = '', chosen = false} = {}) {
   const list = parts(line), text = words(line, list), at = list.filter(p => p.kind === 'at'), rest = list.filter(p => !['at', 'reply', 'poke', 'recall'].includes(p.kind));
-  const quote = list.filter(p => p.kind === 'reply').map(p => html`<span class="quote"><b>${p.label}</b> ${p.detail || '原消息看不到了'}</span>`);
+  const quote = list.filter(p => p.kind === 'reply').map(p => html`<span class="quote"><b>${p.label}</b> ${p.detail || '原消息不可用'}</span>`);
   const said = [...at.map(p => html`<b class="at">@${p.label}</b> `), text];
   const bubble = at.length || text ? html`<div class="bubble"${pick ? html` role="button" tabindex="0" data-do="${pick}"` : ''} data-arg="${line.mid ?? ''}"${attr('aria-pressed', chosen, 'true')} dir="auto">${said}</div>` : '';
-  const pics = photos(line).map((src, i) => broken.has(src) ? html`<span class="file" data-key="${src}"><span class="file-line">${icon('picture')}<span><b>图片</b><small>没有显示出来 ${again(src)}</small></span></span></span>` : html`<button type="button" class="photo" data-do="zoom" data-arg="${src}" aria-label="放大第 ${i + 1} 张图片"><img src="${src}" alt="图片" loading="lazy" decoding="async"></button>`);
+  const pics = photos(line).map((src, i) => broken.has(src) ? html`<span class="file" data-key="${src}"><span class="file-line">${icon('picture')}<span><b>图片</b><small>无法显示 ${again(src)}</small></span></span></span>` : html`<button type="button" class="photo" data-do="zoom" data-arg="${src}" aria-label="查看第 ${i + 1} 张图片"><img src="${src}" alt="图片" loading="lazy" decoding="async"></button>`);
   // A picture or a file has its own click, so its details open from a small button beside it.
-  const info = !bubble && pick && line.mid && (pics.length || rest.length) ? html`<button type="button" class="msg-info" data-do="${pick}" data-arg="${line.mid}"${attr('aria-pressed', chosen, 'true')} aria-label="看这条消息的情况">${icon('info')}</button>` : '';
+  const info = !bubble && pick && line.mid && (pics.length || rest.length) ? html`<button type="button" class="msg-info" data-do="${pick}" data-arg="${line.mid}"${attr('aria-pressed', chosen, 'true')} aria-label="查看消息详情">${icon('info')}</button>` : '';
   return html`${quote}${bubble}${pics.length ? html`<span class="photos">${pics}</span>` : ''}${rest.map(attachment)}${info}`;
 }
 
@@ -78,7 +78,7 @@ const notice = line => {
   const p = parts(line), n = p.find(x => ['recall', 'poke'].includes(x.kind)) || line.side === 'system' && p[0];
   return line.recalled || line.side === 'system' || n ? n?.label || (line.recalled ? NAMES.recall : NAMES.other) : '';
 };
-const STATE = {failed: ['没发出去', 'bad'], unknown: ['QQ 没有回执', 'warn'], sending: ['正在发送', '']};
+const STATE = {failed: ['发送失败', 'bad'], unknown: ['未收到回执', 'warn'], sending: ['正在发送', '']};
 
 function stamp(ts, now, zone) {
   const day = sameDay(ts, now, zone) ? '今天' : sameDay(ts, now - 86400, zone) ? '昨天' : clock(ts, zone, {month: 'long', day: 'numeric', weekday: 'short'});
@@ -93,7 +93,7 @@ export function thread(lines, {now, zone, pick, chosen = '', after = () => '', p
     if (!run) return;
     const {line, mine, items, key} = run;
     out.push(html`<div class="run ${mine ? 'mine' : ''}" data-key="run-${key}">
-      ${mine ? '' : html`<span class="who-pic">${line.speaker && person ? html`<button type="button" data-do="${person}" data-arg="${line.speaker}" aria-label="看${line.name || '这个人'}的资料">${picture(local(line.avatar), line.name, 28)}</button>` : picture(local(line.avatar), line.name, 28)}</span>`}
+      ${mine ? '' : html`<span class="who-pic">${line.speaker && person ? html`<button type="button" data-do="${person}" data-arg="${line.speaker}" aria-label="查看${line.name || '此人'}的资料">${picture(local(line.avatar), line.name, 28)}</button>` : picture(local(line.avatar), line.name, 28)}</span>`}
       <div class="run-main">${mine || run.plain ? '' : html`<span class="who-name">${line.name || '群友'}</span>`}${items}</div></div>`);
     run = null;
   };
@@ -110,4 +110,4 @@ export function thread(lines, {now, zone, pick, chosen = '', after = () => '', p
   close();
   return html`${out}`;
 }
-export const typing = () => html`<div class="run mine" data-key="typing"><div class="run-main"><span class="bubble dots" aria-label="她正在写"><i></i><i></i><i></i></span></div></div>`;
+export const typing = () => html`<div class="run mine" data-key="typing"><div class="run-main"><span class="bubble dots" aria-label="正在输入"><i></i><i></i><i></i></span></div></div>`;

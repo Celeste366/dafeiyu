@@ -386,7 +386,7 @@ class Workbench(unittest.TestCase):
             self.assertEqual(self.request(path, 200)[1], ('pair.html' if path == '/pair' else path[1:]).encode())
         self.assertEqual(self.request('/ui-icon.png', 200)[0].getheader('Content-Type'), 'image/png')
         self.assertEqual(self.request('/pair', 410, {'code': '123456'})[1],
-                         {'error': '这个码过期了，请在 Mac 上换一个'})
+                         {'error': '配对码已过期，请在 Mac 上更新'})
 
     def test_host_origin_duplicates_and_mac_isolation(self):
         auth = self.login()
@@ -413,7 +413,7 @@ class Workbench(unittest.TestCase):
     def test_pairing_expiration_replacement_and_single_use(self):
         old = self.begin()['url'].split('#')[1]
         current = self.begin()
-        self.assertEqual(self.request('/pair', 403, {'secret': old})[1], {'error': '码不对，请再看一眼'})
+        self.assertEqual(self.request('/pair', 403, {'secret': old})[1], {'error': '配对码不正确，请重新输入'})
         self.now += 300
         self.request('/pair', 410, {'code': current['code']})
         self.assertIsNone(self.mac('phone-state')['pairing'])
@@ -435,10 +435,10 @@ class Workbench(unittest.TestCase):
             self.request('/pair', 403, {'secret': 'wrong'})
         wrong = '%06d' % ((int(pair['code'])+1) % 1000000)
         for _ in range(5):
-            self.assertEqual(self.request('/pair', 403, {'code': wrong})[1], {'error': '码不对，请再看一眼'})
+            self.assertEqual(self.request('/pair', 403, {'code': wrong})[1], {'error': '配对码不正确，请重新输入'})
         self.assertTrue(self.mac('phone-state')['pairing']['codeDead'])
         self.assertEqual(self.request('/pair', 429, {'code': pair['code']})[1],
-                         {'error': '试错太多次了，请在 Mac 上换一个码'})
+                         {'error': '输入错误次数过多，请在 Mac 上更新配对码'})
         self.redeem({'secret': pair['url'].split('#')[1]})
 
     def test_each_route_decided_and_permissions_checked_before_dispatch(self):
@@ -447,7 +447,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(phones.ALLOWED & NEW, {'phone-state', 'phone-leave'})
         auth = self.login()
         for route in MAC_ONLY | (NEW-{'phone-state', 'phone-leave'}) | {'unknown', 'ws-new', 'forge-new'}:
-            self.assertEqual(self.request('/api/'+route, 403, {}, **auth)[1], {'error': '这一步要在 Mac 上操作'})
+            self.assertEqual(self.request('/api/'+route, 403, {}, **auth)[1], {'error': '请在 Mac 上完成此操作'})
         for p in ({}, {'allow': True}, {'allow': 0}, {'allow': None}):
             self.request('/api/ws-update-approve', 403, p, **auth)
         self.request('/api/controls', 403, {'credentials': {'provider': ''}}, **auth)
@@ -530,14 +530,14 @@ class Workbench(unittest.TestCase):
         self.assertEqual((away['state'], away['address'], away['pairing']), ('away', '', None))
         self.assertTrue(away['on'])
         self.assertClosed()
-        self.assertEqual(self.mac('phone-pair', status=409), {'error': '手机访问还没有打开'})
+        self.assertEqual(self.mac('phone-pair', status=409), {'error': '手机访问未打开'})
         self.look.return_value = (*LAN[:2], '')
         self.manager.refresh()
         self.assertIsNone(self.manager.listener)
         self.look.return_value = None
         self.manager.refresh()
         self.assertEqual(self.mac('phone-state')['state'], 'offline')
-        self.assertEqual(self.mac('phone-switch', {'on': True}, 409), {'error': '这台 Mac 现在没有连上 WiFi'})
+        self.assertEqual(self.mac('phone-switch', {'on': True}, 409), {'error': '这台 Mac 未连接 Wi-Fi'})
         self.look.return_value = OTHER
         reopened = self.mac('phone-switch', {'on': True})
         self.assertEqual(reopened['state'], 'open')

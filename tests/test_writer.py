@@ -305,7 +305,7 @@ class Preferences(unittest.TestCase):
         self.assertEqual(state['settings']['tastes'],[])
         self.assertEqual(state['defaults']['tastes'],[])
         self.assertTrue(state['controlDefaults']['writer'])
-        self.assertIs(state['controlDefaults']['mate'],False)
+        self.assertIs(state['controlDefaults']['mate'],True)
         self.assertFalse(state['controls']['writer'])
         row = dict(topic='茶'*20,stance='淡'*80)
         accepted = [row]+[dict(topic='茶',stance='淡')]*59

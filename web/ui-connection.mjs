@@ -23,9 +23,9 @@ export function canonicalBase(raw) {
 }
 
 /** Ask once, naming who will read the chat, then save. Cancel puts the old choice back. */
-export async function change(app, key, title, patch, yes = '换过去') {
+export async function change(app, key, title, patch, yes = '切换') {
   const S = app.S, idle = S.controls.route === 'subscription' ? 'apiProvider apiProfile' : S.controls.route === 'api' ? 'channelModel' : '';
-  const later = !patch.route && Object.keys(patch).every(k => idle.includes(k)) ? '现在用不到它，先记下来。' : '';
+  const later = !patch.route && Object.keys(patch).every(k => idle.includes(k)) ? '当前未使用此接口，仅保存设置。' : '';
   if (!await app.confirm({title, text: later + consequence(S, {...S.controls, ...patch}), yes})) { app.draw(); return false; }
   return sendControls(app, key, patch);
 }
@@ -44,11 +44,11 @@ export const wrong = (app, form, at, text) => { app.ui.draft.error = {at, text};
 function officialSheet(app) {
   const d = app.ui.draft, o = OFFICIAL[d.provider], S = app.S, ready = S.providers?.[d.provider], live = d.use || !S.controls.apiProfile && S.controls.apiProvider === d.provider && S.controls.route !== 'subscription';
   return html`<form data-submit="official-save"><h2>${o.name}</h2>
-    <p>${d.use ? '保存后就选用它。' : live ? '她正在用它或拿它当备用，保存后马上生效。' : '保存只是记下来，不会换掉现在用的。'}用到它的时候，聊天内容和图片会发给 ${o.to}（${o.host}），按用量收费。</p>
-    <label class="field"><span>型号</span><select class="pick wide" name="model" data-change="draft">${[...choices(app.catalog, o.key, d.model), ['', '填一个别的…']].map(([v, t]) => html`<option value="${v}"${attr('selected', v === (d.other ? '' : d.model))}>${t}</option>`)}</select></label>
-    ${d.other ? html`<label class="field"><span>型号名</span><input class="input" name="other" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false">${help(d, 'model')}</label>` : ''}
-    ${secret(d, ready ? '已保存，留空就不改' : `粘贴密钥，${o.hint}`)}
-    ${d.provider === 'openai' ? fold('接口方式', html`<select class="pick wide" name="style" data-change="draft" aria-label="接口方式">${[['chat', 'Chat Completions'], ['responses', 'Responses']].map(([v, t]) => html`<option value="${v}"${attr('selected', v === d.style)}>${t}</option>`)}</select>`, {key: 'style', sub: '一般不用改'}) : ''}
+    <p>${d.use ? '保存后将切换到此接口。' : live ? '此接口正在使用或作为备用，保存后立即生效。' : '仅保存设置，不会更改当前使用的接口。'}使用时，聊天内容和图片将发送给 ${o.to}（${o.host}），并按用量计费。</p>
+    <label class="field"><span>模型</span><select class="pick wide" name="model" data-change="draft">${[...choices(app.catalog, o.key, d.model), ['', '其他…']].map(([v, t]) => html`<option value="${v}"${attr('selected', v === (d.other ? '' : d.model))}>${t}</option>`)}</select></label>
+    ${d.other ? html`<label class="field"><span>模型名称</span><input class="input" name="other" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false">${help(d, 'model')}</label>` : ''}
+    ${secret(d, ready ? '已保存，留空则保持不变' : `粘贴密钥，${o.hint}`)}
+    ${d.provider === 'openai' ? fold('接口方式', html`<select class="pick wide" name="style" data-change="draft" aria-label="接口方式">${[['chat', 'Chat Completions'], ['responses', 'Responses']].map(([v, t]) => html`<option value="${v}"${attr('selected', v === d.style)}>${t}</option>`)}</select>`, {key: 'style', sub: '通常无需更改'}) : ''}
     ${foot(app, 'pay-' + d.provider)}</form>`;
 }
 export const openOfficial = (app, provider, use = false) => openSheet(app, officialSheet, {provider, use, model: app.S.controls[OFFICIAL[provider].key], style: app.S.controls.apiStyle}, 'pay-' + provider);
@@ -69,8 +69,8 @@ export const officialActions = {
   },
   async 'official-save'(app, form) {
     const d = app.ui.draft, o = OFFICIAL[d.provider], c = app.S.controls, key = form.elements.key.value.trim(), model = d.other ? form.other.value.trim() : d.model, note = 'pay-' + d.provider;
-    if (!fits(o.key, model)) return wrong(app, form, 'model', '照官方写的填，不要多空格。');
-    if (key ? !keyFits(d.provider, key) : !app.S.providers?.[d.provider]) return wrong(app, form, 'key', key ? `格式不对，${o.to} 的密钥是 ${o.hint}的。` : '先粘贴密钥。');
+    if (!fits(o.key, model)) return wrong(app, form, 'model', '请输入官方提供的模型名称，不要包含空格。');
+    if (key ? !keyFits(d.provider, key) : !app.S.providers?.[d.provider]) return wrong(app, form, 'key', key ? `密钥格式不正确。${o.to} 的密钥以 ${o.hint}。` : '请粘贴密钥。');
     const wanted = {[o.key]: model, ...(d.provider === 'openai' ? {apiStyle: d.style} : {}), ...(d.use ? {apiProvider: d.provider, apiProfile: ''} : {})};
     const patch = Object.fromEntries(Object.entries(wanted).filter(([k, v]) => c[k] !== v));
     if (!key && !Object.keys(patch).length) return app.close();

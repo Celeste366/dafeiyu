@@ -49,7 +49,7 @@ function setup(controls = {}, state = {}) {
   const calls = [], asked = [];
   const initial = {
     ...clone(fixture),
-    controls: {...fixture.controls, mate: false, route: 'auto', retry: false, apiProfile: P1, ...controls},
+    controls: {...fixture.controls, route: 'auto', retry: false, apiProfile: P1, ...controls},
     modelLink: {available: true, authorized: true, selected: 'subscription'},
     controlVersion: VERSION, providers: {openai: true, anthropic: false}, apiProfiles: clone(rows),
     current: {...clone(fixture.current), room: ROOM, moderation: {enabled: true, role: 'admin', active: [], recent: []}},
@@ -105,14 +105,13 @@ const controlsWrite = (controls, version = VERSION, credentials) => ['controls',
 
 await check('settings panels have one owner per control', () => {
   const {app, calls} = setup();
-  app.S.settings.voiceLines = ['一句 "<示例>"'];
   const html = Object.fromEntries(Object.entries({model, voice, memory, emoji, groups, usage, chats}).map(([name, page]) => [name, shown(page, app)]));
   html.tools = String(grants(app));
   const owners = {
     route: ['model', 'data-change="route"'], retry: ['model', 'data-change="retry"'],
     cooldown: ['model'], channelModel: ['model', 'data-change="channelModel"'], lookup: ['tools'],
-    casual: ['voice'], stickers: ['emoji'], collect: ['emoji'], review: ['emoji'],
-    background: ['memory'], recipes: ['memory'], moderateMute: ['groups'], moderateRecall: ['groups'], moderateRelease: ['groups'], shield: ['chats'],
+    stickers: ['emoji'], collect: ['emoji'], review: ['emoji'],
+    background: ['memory'], moderateMute: ['groups'], moderateRecall: ['groups'], moderateRelease: ['groups'], shield: ['chats'],
   };
   for (const [name, [owner, tag = 'data-save="controls.' + name + '"']] of Object.entries(owners)) {
     assert.deepEqual(Object.keys(html).filter(page => html[page].includes(tag)), [owner]);
@@ -122,10 +121,9 @@ await check('settings panels have one owner per control', () => {
     has(sheet(app), 'type="password"', 'name="model"');
     app.close();
   }
-  has(html.voice, '&quot;&lt;示例&gt;&quot;');
-  has(html.model, '聊天内容', '按用量收费');
-  has(html.usage, '群聊、私聊和认表情共用。');
-  has(html.tools, '允许她查资料和用工具', '私聊时也能翻你们都在的群', '私聊时看不到群里说过什么');
+  has(html.model, '聊天内容', '按用量计费');
+  has(html.usage, '由群聊、私聊和表情识别共用。');
+  has(html.tools, '查询与工具', '私聊中还可查找双方共同所在群聊的记录', '私聊中无法查看群聊内容');
   assert.deepEqual(calls, []);
 });
 
@@ -142,8 +140,8 @@ await check('model state and profile names are escaped', () => {
 await check('model controls explain absent provider or profile data', () => {
   const {app} = setup({}, {providers: undefined, apiProfiles: undefined});
   const html = shown(model, app);
-  has(html, '看不到密钥状态', '现在的版本还不能添加别家的连接');
-  lacks(html, '加一个别家的连接');
+  has(html, '密钥状态未知', '当前版本不支持添加服务商');
+  lacks(html, '>添加服务商<');
 });
 
 await check('route cancellation and two confirmations describe recipients and cost', async () => {
@@ -160,7 +158,7 @@ await check('route cancellation and two confirmations describe recipients and co
   html = shown(model, app);
   has(html, 'data-change="retry"', 'data-save="controls.cooldown"');
   selected(html, 'data-change="route"', 'auto');
-  for (const message of asked) has(message.text, '群聊', '私聊', '图片', 'alpha.example.test', '按用量收费');
+  for (const message of asked) has(message.text, '群聊', '私聊', '图片', 'alpha.example.test', '按用量计费');
   assert.deepEqual(calls, [controlsWrite({route: 'auto'}, VERSION, {}), stateRead]);
 });
 
@@ -169,7 +167,7 @@ await check('API-only route refuses missing credentials', async () => {
   await act(app, 'route', element('api'));
   assert.deepEqual(calls, []);
   assert.deepEqual(asked, []);
-  has(shown(model, app), '先在下面填好付费接口的密钥');
+  has(shown(model, app), '请先添加付费接口的密钥');
 });
 
 await check('a route or model the service refuses leaves the old one in place', async () => {
@@ -179,7 +177,7 @@ await check('a route or model the service refuses leaves the old one in place', 
     app.respond = () => { throw new ApiError(words('请检查供应商、密钥格式和模型名。', 400), 400); };
     await act(app, action, el);
     assert.equal(app.S.controls[key], before);
-    has(shown(model, app), '密钥或型号的格式不对');
+    has(shown(model, app), '密钥或模型名称的格式不正确');
   }
 });
 
@@ -189,7 +187,7 @@ await check('custom model validates before confirmation and preserves the entere
   await act(app, 'model-name', {model: {value: invalidModel}});
   assert.deepEqual(calls, []);
   assert.deepEqual(asked, []);
-  has(sheet(app), '&lt;invalid-model&gt;', '型号以 gpt- 开头');
+  has(sheet(app), '&lt;invalid-model&gt;', '请输入以 gpt- 开头');
   app.respond = () => { throw Error(RAW); };
   await act(app, 'model-name', {model: {value: 'gpt-fixture-custom'}});
   assert.equal(app.S.controls.channelModel, fixture.controls.channelModel);
@@ -223,25 +221,25 @@ await check('catalog reads once and filters the offered and informational model 
   lacks(sheet(app), 'gpt-5-pro', 'gpt-5-codex', 'gpt-4o-audio-preview');
   app.close();
   assert.equal((html.match(/value="gpt-fixture"/g) || []).length, 1);
-  has(html, fixture.controls.channelModel + '（不在列表里）', '不能用来聊天的型号有 3 个', 'gpt-5-pro', '写代码专用', '语音专用');
+  has(html, fixture.controls.channelModel + '（不在列表里）', '3 个模型不支持聊天', 'gpt-5-pro', '编程专用', '语音专用');
   lacks(html, '<svg>', '<img>', 'sk-fixture');
   app.respond = () => ({subscription: [], api: [], confirmed: {subscription: -1, api: -1}, apiOther: ['gpt-5-pro']});
   await act(app, 'catalog');
   html = shown(model, app);
   lacks(html, 'gpt-5-pro', '候选 1 个');
-  has(html, '有的型号没读到', '再读一次');
+  has(html, '部分模型无法载入', '重新载入');
   app.respond = () => { throw Error(RAW); };
   await act(app, 'catalog');
   html = shown(model, app);
-  has(html, '暂时读不到有哪些型号', '再读一次');
+  has(html, '无法载入模型列表', '重新载入');
   lacks(html, RAW, '&lt;raw&gt;');
 });
 
 await check('catalog says which lane was not read and what the others offer', async () => {
   for (const [subscription, api, wanted] of [
-    [-1, 0, ['有的型号没读到', '没读到', '一共 6 个，能聊天的 0 个']],
-    [2, -1, ['有的型号没读到', '一共 3 个，能聊天的 2 个', '没读到']],
-    [0, 4, ['一共 3 个，能聊天的 0 个', '一共 6 个，能聊天的 4 个']],
+    [-1, 0, ['部分模型无法载入', '无法载入', '共 6 个，0 个支持聊天']],
+    [2, -1, ['部分模型无法载入', '共 3 个，2 个支持聊天', '无法载入']],
+    [0, 4, ['共 3 个，0 个支持聊天', '共 6 个，4 个支持聊天']],
   ]) {
     const {app} = setup();
     app.respond = () => ({subscription: [], api: [], confirmed: {subscription, api}, catalogued: {subscription: 3, api: 6}});
@@ -305,7 +303,7 @@ await check('stale control versions reread before saving, then use the current v
 await check('lookup scope names the private and group privacy boundaries', () => {
   const {app} = setup({lookup: 'adaptive'});
   const html = String(grants(app));
-  has(html, '两个人都在的群', '只翻这个群', '不带原话', '别人的私聊她不会翻');
+  has(html, '共同所在的群聊', '仅查找当前群聊', '不引用原文', '不会查找他人的私聊');
 });
 
 await check('retry asks before sending the failed turn to a paid provider', async () => {
@@ -313,7 +311,7 @@ await check('retry asks before sending the failed turn to a paid provider', asyn
   app.answer = false;
   await act(app, 'retry', {checked: true});
   assert.deepEqual(calls, []);
-  has(asked[0].text, 'alpha.example.test', '按用量收费');
+  has(asked[0].text, 'alpha.example.test', '按用量计费');
   app.answer = true;
   await act(app, 'retry', {checked: true});
   await turn();
@@ -322,7 +320,7 @@ await check('retry asks before sending the failed turn to a paid provider', asyn
 
 await check('the subscription retry interval saves at once and offers only the listed times', async () => {
   const {app, calls} = setup({cooldown: 600});
-  has(shown(model, app), 'data-save="controls.cooldown"', '出错后多久再试订阅', '30 分钟');
+  has(shown(model, app), 'data-save="controls.cooldown"', '重试订阅的间隔', '30 分钟');
   await app.save('controls.cooldown', 1800);
   assert.deepEqual(calls, [controlsWrite({cooldown: 1800})]);
 });
@@ -377,15 +375,15 @@ await check('profile list and editor explain saved endpoints without credential 
   const {app, calls} = setup();
   Object.assign(app.S.apiProfiles[0], {key: sampleKey(), slot: 'fixture-storage-slot'});
   const html = shown(model, app);
-  has(html, 'OpenAI 官方', 'Claude 官方', '示例甲', '&lt;示例乙&gt;', '密钥失效了', '加一个别家的连接');
+  has(html, 'OpenAI 官方', 'Claude 官方', '示例甲', '&lt;示例乙&gt;', '密钥已失效', '>添加服务商<');
   lacks(html, sampleKey(), 'fixture-storage-slot', '<示例乙>');
   openProfile(app, P1);
-  has(sheet(app), 'https://alpha.example.test/v1/chat/completions', '会发给 alpha.example.test', '正在用它或拿它当备用',
-    '已保存，留空就不改', 'type="password"', 'name="ack"', '看看有哪些型号');
+  has(sheet(app), 'https://alpha.example.test/v1/chat/completions', '将发送给 alpha.example.test', '正在使用或作为备用',
+    '已保存，留空则保持不变', 'type="password"', 'name="ack"', '载入模型列表');
   lacks(sheet(app), sampleKey(), 'fixture-storage-slot');
   assert.doesNotMatch(sheet(app).match(/<input[^>]*name="key"[^>]*>/)?.[0] || '', /\bvalue=/);
   openProfile(app, P2);
-  has(sheet(app), '&lt;示例乙&gt;', 'https://relay.example.test/v1/messages', 'Claude 的接口');
+  has(sheet(app), '&lt;示例乙&gt;', 'https://relay.example.test/v1/messages', 'Claude 接口');
   lacks(sheet(app), '<示例乙>', 'name="ack"');
   assert.deepEqual(calls, []);
 });
@@ -393,8 +391,8 @@ await check('profile list and editor explain saved endpoints without credential 
 await check('profile editor refuses writes while provider state is missing', async () => {
   const {app, calls} = setup({}, {providers: undefined});
   const html = shown(model, app);
-  has(html, '看不到密钥状态');
-  lacks(html, '加一个别家的连接');
+  has(html, '密钥状态未知');
+  lacks(html, '>添加服务商<');
   assert.deepEqual(calls, []);
 });
 
@@ -403,19 +401,19 @@ await check('profile addition validates all fields and saves without selecting',
   const form = profileForm();
   const save = () => act(app, 'profile-save', form);
   openProfile(app);
-  has(sheet(app), '加一个别家的连接', '保存只是记下来');
+  has(sheet(app), '添加服务商', '仅保存设置');
   await save();
-  has(sheet(app), '起个名字');
+  has(sheet(app), '请输入名称');
   edit(app, 'name', '新连接');
   await save();
-  has(sheet(app), '要用 https 开头的地址');
+  has(sheet(app), '请输入以 https 开头的地址');
   edit(app, 'base', 'https://New.Example.test/v1/chat/completions/');
   await save();
-  has(sheet(app), '新连接要填自己的密钥');
+  has(sheet(app), '请输入此服务商的密钥');
   form.elements.key.value = sampleKey();
   edit(app, 'key', form.elements.key.value);
   await save();
-  has(sheet(app), '照服务商写的型号填');
+  has(sheet(app), '请输入服务商提供的模型名称');
   edit(app, 'model', 'vendor/new-1');
   has(sheet(app), 'https://new.example.test/v1/chat/completions');
   lacks(sheet(app), sampleKey());
@@ -440,8 +438,8 @@ await check('profile editor requires new credentials when changing endpoint or f
     edit(app, 'ack', true);
     await act(app, 'profile-save', profileForm());
     assert.deepEqual(calls, []);
-    has(sheet(app), '重新填一次密钥');
-    lacks(sheet(app), '已保存，留空就不改');
+    has(sheet(app), '重新输入密钥');
+    lacks(sheet(app), '已保存，留空则保持不变');
   }
   assert.equal(canonicalBase('https://New.Example.test/v1/chat/completions/'), 'https://new.example.test/v1');
   assert.equal(canonicalBase('http://localhost:19090/v1/responses'), 'http://127.0.0.1:19090/v1');
@@ -452,11 +450,11 @@ await check('profile editor requires new credentials when changing endpoint or f
 await check('inactive profile edit opens with a blank key and cannot move the saved address without a new key', async () => {
   const {app, calls} = setup();
   openProfile(app, P2);
-  has(sheet(app), rows[1].base, rows[1].model, '已保存，留空就不改');
+  has(sheet(app), rows[1].base, rows[1].model, '已保存，留空则保持不变');
   assert.doesNotMatch(sheet(app).match(/<input[^>]*name="key"[^>]*>/)?.[0] || '', /\bvalue=/);
   edit(app, 'base', 'https://moved.example.test/v1');
   await act(app, 'profile-save', profileForm());
-  has(sheet(app), '重新填一次密钥');
+  has(sheet(app), '重新输入密钥');
   assert.deepEqual(calls, []);
   assert.equal(app.S.controls.apiProfile, P1);
   app.close();
@@ -469,7 +467,7 @@ await check('editing active profile clears the acknowledgment on every edit', as
   openProfile(app, P1);
   edit(app, 'model', 'vendor/model-9');
   await act(app, 'profile-save', profileForm());
-  has(sheet(app), '先核对地址，再打勾');
+  has(sheet(app), '请核对地址并勾选确认');
   assert.deepEqual(calls, []);
   for (const [field, value] of [['name', '示例甲'], ['base', rows[0].base], ['model', 'vendor/model-8'], ['format', 'openai:chat'], ['key', sampleKey()]]) {
     edit(app, 'ack', true);
@@ -496,7 +494,7 @@ await check('active profile refusal hides raw errors and preserves every entered
   edit(app, 'ack', true);
   app.respond = () => { throw Error('上游拒绝 ' + sampleKey()); };
   await act(app, 'profile-save', form);
-  has(sheet(app), '没有保存成功，请检查地址、型号和密钥', '编辑中的连接', 'https://moved.example.test/v1/responses', 'vendor/model-8');
+  has(sheet(app), '无法保存。请检查地址、模型和密钥', '编辑中的连接', 'https://moved.example.test/v1/responses', 'vendor/model-8');
   lacks(sheet(app), sampleKey(), '上游拒绝');
   assert.equal(form.elements.key.value, sampleKey());
   assert.equal(app.ui.draft.format, 'openai:responses');
@@ -534,7 +532,7 @@ await check('profile version conflict explains the refusal and preserves the ent
   const profile = {id: P1, name: rows[0].name, model: 'vendor/edited', base: rows[0].base, format: 'openai', style: 'chat', key: ''};
   assert.deepEqual(calls[0], profileWrite('save', {profile}));
   has(sheet(app), 'vendor/edited');
-  assert.match(sheet(app), /设置刚在别处改过，已经重新读取，请再按一次|设置已被更新，请刷新后再改/);
+  assert.match(sheet(app), /设置已在其他位置更改，现已重新载入。请重试|设置已被更新，请刷新后再改/);
   assert.equal(app.S.apiProfiles.find(row => row.id === P1).model, rows[0].model);
 });
 
@@ -542,8 +540,8 @@ await check('profile copy starts independently with an empty password and keeps 
   const {app, calls} = setup();
   openProfile(app, P2);
   await act(app, 'profile-copy');
-  has(sheet(app), '复制成新的连接', '&lt;示例乙&gt; 副本', rows[1].base, rows[1].model);
-  lacks(sheet(app), 'name="ack"', '已保存，留空就不改', sampleKey());
+  has(sheet(app), '复制服务商', '&lt;示例乙&gt; 副本', rows[1].base, rows[1].model);
+  lacks(sheet(app), 'name="ack"', '已保存，留空则保持不变', sampleKey());
   assert.doesNotMatch(sheet(app).match(/<input[^>]*name="key"[^>]*>/)?.[0] || '', /\bvalue=/);
   await act(app, 'profile-save', profileForm());
   assert.deepEqual(calls, []);
@@ -558,7 +556,7 @@ await check('profile switching and removal require separate confirmations', asyn
   const {app, calls, asked} = setup();
   openProfile(app, P1);
   await act(app, 'profile-remove');
-  has(sheet(app), '正选着它，先换到别的再删');
+  has(sheet(app), '正在使用此服务商。请先切换到其他服务商，再删除');
   assert.deepEqual(calls, []);
   assert.deepEqual(asked, []);
   app.close();
@@ -575,7 +573,7 @@ await check('profile switching and removal require separate confirmations', asyn
   assert.deepEqual(app.S.apiProfiles, rows);
   await act(app, 'pay', element(P3));
   assert.deepEqual(calls, []);
-  has(sheet(app), '密钥失效了，重新填一次再选用');
+  has(sheet(app), '密钥已失效。请重新输入后再选用');
 
   app.answer = false;
   openProfile(app, P1);
@@ -597,13 +595,13 @@ await check('profile testing asks about cost, sends one request and never switch
   app.answer = false;
   await test(P2);
   assert.deepEqual(calls, []);
-  has(asked[0].text, 'relay.example.test', '按用量收费', '不会发聊天内容', '不会换掉现在用的');
+  has(asked[0].text, 'relay.example.test', '按用量计费', '不会发送聊天内容', '不会更改当前设置');
   app.answer = true;
   let release;
   app.respond = () => new Promise(resolve => { release = resolve; });
   const first = test(P2);
   await turn();
-  has(shown(model, app), '正在等它回话');
+  has(shown(model, app), '正在等待响应');
   assert(app.note('test').busy);
   await test(P2);
   const pending = calls.length;
@@ -611,25 +609,25 @@ await check('profile testing asks about cost, sends one request and never switch
   await first;
   assert.equal(pending, 1);
   assert.deepEqual(calls, [['profile-test', {id: P2, version: VERSION}]]);
-  has(shown(model, app), '能用', '&lt;示例回复&gt;', '0.2 秒');
+  has(shown(model, app), '测试成功', '&lt;示例回复&gt;', '0.2 秒');
   lacks(shown(model, app), '<示例回复>');
   assert.equal(app.S.controls.apiProfile, P1);
   assert(!app.note('test').busy);
 
   app.respond = () => ({ok: false, message: '密钥无效或没有权限（HTTP 401），请编辑这套配置。'});
   await test(P2);
-  has(shown(model, app), '没有通过：密钥无效', 'HTTP 401');
+  has(shown(model, app), '测试失败：密钥无效', 'HTTP 401');
   app.respond = () => { throw Error('本机模型服务没有响应，请先在连接页检查连接。'); };
   await test(P2);
-  has(shown(model, app), '没有试成：本机模型服务没有响应');
+  has(shown(model, app), '无法测试：本机模型服务没有响应');
   app.respond = () => { throw Error(RAW); };
   await test(P2);
-  has(shown(model, app), '没有试成：没有收到回应');
+  has(shown(model, app), '无法测试：没有响应');
   lacks(shown(model, app), 'fixture upstream detail');
   const before = calls.length;
   await test(P3);
   assert.equal(calls.length, before);
-  has(shown(model, app), '密钥失效了，点「设置」重新填一次');
+  has(shown(model, app), '密钥已失效。请选择“设置”并重新输入');
 });
 
 await check('official provider setup validates, clears keys and records exact provider changes', async () => {
@@ -642,11 +640,11 @@ await check('official provider setup validates, clears keys and records exact pr
   edit(app, 'model', 'claude-fixture');
   await act(app, 'official-save', form);
   assert.deepEqual(calls, []);
-  has(sheet(app), '先粘贴密钥');
+  has(sheet(app), '请粘贴密钥');
   form.elements.key.value = officialKey('openai');
   await act(app, 'official-save', form);
   assert.deepEqual(calls, []);
-  has(sheet(app), '格式不对');
+  has(sheet(app), '格式不正确');
   form.elements.key.value = officialKey('anthropic');
   edit(app, 'key', form.elements.key.value);
   lacks(sheet(app), form.elements.key.value);
@@ -692,7 +690,7 @@ await check('the official sheet says who receives the chat and that saving count
   // The sheet is the question: it names the recipient and has its own cancel.
   const {app, calls} = setup({apiProfile: '', apiProvider: 'openai', apiStyle: 'chat', route: 'auto'});
   act(app, 'official', element('', 'openai'));
-  has(sheet(app), '保存后马上生效', 'api.openai.com', '按用量收费', 'data-do="sheet-no"');
+  has(sheet(app), '保存后立即生效', 'api.openai.com', '按用量计费', 'data-do="sheet-no"');
   edit(app, 'model', 'gpt-fixture-replacement');
   edit(app, 'style', 'responses');
   assert.deepEqual(calls, []);
@@ -705,7 +703,7 @@ await check('advanced reply limit has an exact route and usage limits confirm be
   app.respond = (route, body) => route === 'ws-limits' ? {limits: app.ws.limits} : apply(route, body);
   const original = globalThis.location;
   globalThis.location = {origin: 'http://127.0.0.1:19090'};
-  try { has(advanced(app), '一句最多多长', '群友模式'); }
+  try { has(advanced(app), '单条私聊长度上限'); }
   finally {
     if (original === undefined) delete globalThis.location;
     else globalThis.location = original;
@@ -716,7 +714,7 @@ await check('advanced reply limit has an exact route and usage limits confirm be
   app.answer = false;
   await usage.actions.daily(app, element('0'));
   assert.deepEqual(calls, []);
-  has(asked[0].text, '群里和私聊她都不说话');
+  has(asked[0].text, '群聊和私聊均不回复');
   app.answer = true;
   await usage.actions.daily(app, element('0'));
   await turn();

@@ -63,7 +63,8 @@ class Workbench(unittest.TestCase):
         saved = controls.load(self.app.home)
         self.assertEqual((saved['collect'], saved['stickers'], saved['lookup'], saved['review']),
                          (False, 'quiet', 'local', False))
-        self.assertIs(saved['mate'], False)
+        self.save(dict(mate=False), 400)
+        self.assertIs(controls.load(self.app.home)['mate'], True)
 
     def test_busy_and_revoke_only_on_change(self):
         app = self.app
@@ -72,7 +73,7 @@ class Workbench(unittest.TestCase):
             self.save(dict(writer=False, review=False, recipes=False))
             app.live.revoke.assert_not_called()
             app.forge.invalidate.assert_not_called()
-            for i, patch_data in enumerate((dict(mate=True), dict(lookup='off'), dict(background=False),
+            for i, patch_data in enumerate((dict(lookup='off'), dict(background=False),
                                             dict(moderateRecall=False)), 1):
                 self.save(patch_data)
                 self.save(patch_data)
@@ -82,7 +83,7 @@ class Workbench(unittest.TestCase):
                            dict(apiProvider='anthropic'), dict(retry=False), dict(cooldown=60)):
                 self.assertEqual(self.save(change, 409)['error'], '模型正在使用，稍后再保存。')
         self.save(dict(route='subscription'))
-        self.assertEqual(app.live.revoke.call_count, 5)
+        self.assertEqual(app.live.revoke.call_count, 4)
 
     def test_settings_limits_and_legacy(self):
         s = self.app.settings

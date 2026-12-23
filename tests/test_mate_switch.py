@@ -1,4 +1,4 @@
-"""The group member switch survives restarts and never blocks a rollback."""
+"""The only way she chats is on for everyone, and switches kept in their own file never block a rollback."""
 import json
 import tempfile
 import unittest
@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 from luo import controls
 
 
-class MateSwitch(unittest.TestCase):
+class OwnFiles(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -20,16 +20,19 @@ class MateSwitch(unittest.TestCase):
         self.assertEqual(controls.load(self.app.home), self.app.controls)
         return json.loads((self.app.home/'controls.json').read_text())
 
-    def test_off_by_default_and_kept_out_of_the_shared_file(self):
-        self.assertIs(controls.load(self.app.home)['mate'], False)
+    def test_one_way_to_chat_for_new_and_old_data_alike(self):
+        self.assertIs(controls.load(self.app.home)['mate'], True)
         self.assertNotIn('mate', self.save(tone=False))
-        self.assertFalse((self.app.home/'mate.json').exists())
-        self.assertNotIn('mate', self.save(mate=True))
+        # Data from a release that still had the switch: its file is neither obeyed nor removed.
+        old = self.app.home/'mate.json'
+        old.write_text('{"mate":false}')
+        old.chmod(0o600)
         self.assertIs(controls.load(self.app.home)['mate'], True)
         self.save(tone=True)
+        self.assertEqual(old.read_text(), '{"mate":false}')
+        with self.assertRaises(ValueError):
+            self.save(mate=False)
         self.assertIs(controls.load(self.app.home)['mate'], True)
-        self.save(mate=False)
-        self.assertIs(controls.load(self.app.home)['mate'], False)
 
     def test_second_write_failure_rolls_back_and_can_retry(self):
         self.save(tone=False)
@@ -37,31 +40,31 @@ class MateSwitch(unittest.TestCase):
         before = path.read_bytes()
         write = controls.emoji_library._write
         order = []
-        def fail_mate(path, value):
+        def fail_shield(path, value):
             order.append(path.name)
-            if path.name == 'mate.json':
+            if path.name == 'shield.json':
                 raise OSError('fixture')
             write(path, value)
-        with patch.object(controls.emoji_library, '_write', fail_mate):
+        with patch.object(controls.emoji_library, '_write', fail_shield):
             with self.assertRaises((ValueError, OSError)):
-                self.save(mate=True, tone=True)
-        self.assertEqual(order, ['controls.json', 'mate.json', 'controls.json'])
+                self.save(shield=False, tone=True)
+        self.assertEqual(order, ['controls.json', 'shield.json', 'controls.json'])
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(controls.load(self.app.home), self.app.controls)
-        self.save(mate=True, tone=True)
+        self.save(shield=False, tone=True)
 
     def test_first_save_failure_restores_absent_file(self):
         write = controls.emoji_library._write
-        def fail_mate(path, value):
-            if path.name == 'mate.json':
+        def fail_shield(path, value):
+            if path.name == 'shield.json':
                 raise ValueError('fixture')
             write(path, value)
-        with patch.object(controls.emoji_library, '_write', fail_mate):
+        with patch.object(controls.emoji_library, '_write', fail_shield):
             with self.assertRaises(ValueError):
-                self.save(mate=True, tone=False)
+                self.save(shield=False, tone=False)
         self.assertFalse((self.app.home/'controls.json').exists())
         self.assertEqual(controls.load(self.app.home), self.app.controls)
-        self.save(mate=True, tone=False)
+        self.save(shield=False, tone=False)
 
     def test_shield_is_on_until_switched_off_and_stays_out_of_the_shared_file(self):
         self.assertIs(controls.load(self.app.home)['shield'], True)

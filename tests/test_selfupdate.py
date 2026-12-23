@@ -716,7 +716,9 @@ class Supervisor(unittest.TestCase):
         self.assertTrue((self.root / 'releases' / record['release'] / 'luo' / 'studio.py').is_file())
         self.assertTrue(self.wait(lambda: (self.home / 'selfupdate-result.json').exists()),
                         'the supervisor never reported a result')
-        self.assertFalse((self.root / 'pending_update.json').exists())
+        # The supervisor writes the result first and clears the marker right after.
+        self.assertTrue(self.wait(lambda: not (self.root / 'pending_update.json').exists()),
+                        'the supervisor never cleared the pending update')
         self.assertFalse((self.root / 'restart.request').exists())
         return updater, record['release']
 

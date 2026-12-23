@@ -96,11 +96,11 @@ class Routes(Base):
         self.s = self.make(workshop=False)
         out = self.act('ws-state')
         self.assertFalse(out['available'])
-        self.assertIn('工坊', out['reason'])
+        self.assertIn('学习功能', out['reason'])
         self.assertFalse(out['updates']['available'])
         self.assertEqual(out['qq']['catalog']['total'], 3)
         self.assertTrue(out['limits']['available'])
-        self.assertIn('工坊没有启动', self.refused(409, 'ws-submit', goal='x'))
+        self.assertIn('学习功能未启动', self.refused(409, 'ws-submit', goal='x'))
 
     def test_submit_cancel_and_job_steps_only_when_opened(self):
         out = self.act('ws-submit', goal='  解析网页正文 <b>  ')
@@ -322,9 +322,9 @@ class SelfUpdateAndLimits(Base):
     def test_absent_selfupdate_degrades(self):
         out = self.act('ws-state')
         self.assertFalse(out['updates']['available'])
-        self.assertIn('没有就绪', self.refused(409, 'ws-restart'))
+        self.assertIn('尚未就绪', self.refused(409, 'ws-restart'))
         for route in ('ws-update-approve', 'ws-update-deploy', 'ws-update-request'):
-            self.assertIn('没有就绪', self.refused(409, route, patch_id='p1', allow=True))
+            self.assertIn('尚未就绪', self.refused(409, route, patch_id='p1', allow=True))
 
     def test_approve_runs_in_background_then_deploys(self):
         u = self.s.updates = FakeUpdates()
@@ -402,7 +402,7 @@ class SelfUpdateAndLimits(Base):
         self.assertIn('退回上一版 1.0-prev', self.act('ws-rollback')['message'])
         self.assertIn('没有更早', self.refused(409, 'ws-rollback'))
         self.s.updates = None
-        self.assertIn('没有就绪', self.refused(409, 'ws-rollback'))
+        self.assertIn('尚未就绪', self.refused(409, 'ws-rollback'))
         dev = self.s.dev
         job = dev.submit('x', origin={})
         dev._set(dev._find(job), state='failed')
@@ -432,7 +432,7 @@ class SelfUpdateAndLimits(Base):
         try:
             with patch.dict(sys.modules, {'luo.limits': None}):
                 self.assertFalse(self.act('ws-state')['limits']['available'])
-                self.assertIn('没有就绪', self.refused(409, 'ws-limits', patch={'model_calls_per_turn': 9}))
+                self.assertIn('尚未就绪', self.refused(409, 'ws-limits', patch={'model_calls_per_turn': 9}))
         finally:
             luo.limits = kept
 

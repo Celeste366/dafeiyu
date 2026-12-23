@@ -6,7 +6,7 @@ import {local} from './ui-bubbles.mjs';
 import {face} from './ui-sea.mjs';
 
 const MODES = [['auto', '自然参与'], ['direct', '点名回复'], ['mute', '暂停']];
-const WHY = {工作台请求: '你解除的', 心情冷却: '她气消了', 本人道歉: '对方道歉了', 持续辱骂: '一直骂她', 明显辱骂: '骂人', 恶意刷屏: '刷屏', 骚扰: '骚扰别人'};
+const WHY = {工作台请求: '由你解除', 心情冷却: '已平复情绪', 本人道歉: '对方已道歉', 持续辱骂: '持续辱骂', 明显辱骂: '辱骂', 恶意刷屏: '刷屏', 骚扰: '骚扰'};
 const FIRST = 6;
 
 /** The state only carries one group in full, so the others are read one by one and kept while the page is open. */
@@ -22,71 +22,71 @@ async function scan(app) {
   }
   ui.scanning = false;
 }
-/** 还有 3 分钟，21:51 自己解开 */
-export const freed = (app, until) => `还有 ${Math.max(1, Math.ceil((until - app.now) / 60))} 分钟，${clock(until, app.zone)} 自己解开`;
+/** 还有 3 分钟，21:51 自动解除 */
+export const freed = (app, until) => `剩余 ${Math.max(1, Math.ceil((until - app.now) / 60))} 分钟，${clock(until, app.zone)} 自动解除`;
 const orderIn = (app, room) => room === app.S.current?.room ? app.S.current.moderation : app.ui.seen?.[room];
 
 /** What she may do in one group, or why nothing happens there. */
 function standing(app, r, on) {
   const S = app.S, c = S.controls, m = orderIn(app, r.room);
   if (!on) return '';
-  if (!S.connected) return ['QQ 没连上，她现在管不了', ''];
-  if (r.mode === 'mute') return ['暂停着，这个群她不管', ''];
-  if (!c.moderateMute && !c.moderateRecall && !c.moderateRelease) return ['上面三件事都关着，她什么也不会做', ''];
-  if (!m) return [m === null ? '没读到她在这个群的身份' : '正在看她是不是管理员', ''];
-  return {owner: ['群主是她，能管', 'ok-text'], admin: ['她是管理员，能管', 'ok-text'], member: ['她不是管理员，管不了', 'warn']}[m.role] || ['还不知道她是不是管理员，知道后才会管', ''];
+  if (!S.connected) return ['未连接 QQ，暂时无法管理', ''];
+  if (r.mode === 'mute') return ['已暂停，不管理此群聊', ''];
+  if (!c.moderateMute && !c.moderateRecall && !c.moderateRelease) return ['未启用任何操作', ''];
+  if (!m) return [m === null ? '无法获取她在此群聊的身份' : '正在检查管理员权限', ''];
+  return {owner: ['她是群主，可以管理', 'ok-text'], admin: ['她是管理员，可以管理', 'ok-text'], member: ['她不是管理员，无法管理', 'warn']}[m.role] || ['尚未确认管理员权限，确认后才会管理', ''];
 }
 
 function warden(app, on) {
   const ready = !!app.S.current?.moderation, able = app.S.rooms.some(r => ['owner', 'admin'].includes(orderIn(app, r.room)?.role));
-  const c = app.S.controls, does = c.moderateMute && c.moderateRecall ? '骂她的人会被禁言，骂人、骚扰和刷屏的消息会被撤回。' : c.moderateMute ? '骂她的人会被禁言，消息她不撤。' : c.moderateRecall ? '骂人、骚扰和刷屏的消息会被撤回，她不禁言。'
-    : c.moderateRelease ? '禁言和撤回都没打开，她现在只会提前解除禁言。' : '下面三件事都没打开，她现在什么也不做。';
-  const line = !ready ? '还没读到管群的状态。' : !on ? '她不会禁言谁，也不会撤回别人的消息。' : app.S.paused ? '她暂停着，恢复发言后才会管。' : able ? does : '只有当上管理员的群，她才管得了。';
-  return html`<label class="warden ${on ? 'on' : ''}" data-key="warden">${face(72, on ? 'focus' : app.look)}<span class="main"><b>让她管群</b><small>${line}</small><small>所有群一起开关。</small>${said(app, 'govern')}</span>
-    <input class="switch" type="checkbox" role="switch" data-change="govern" aria-label="让她管群"${attr('checked', on)}${attr('disabled', !ready || app.note('govern').busy)}></label>`;
+  const c = app.S.controls, does = c.moderateMute && c.moderateRecall ? '将禁言辱骂她的人，并撤回辱骂、骚扰和刷屏消息。' : c.moderateMute ? '将禁言辱骂她的人，但不撤回消息。' : c.moderateRecall ? '将撤回辱骂、骚扰和刷屏消息，但不禁言。'
+    : c.moderateRelease ? '禁言和撤回均已关闭，仅会提前解除禁言。' : '未启用任何操作。';
+  const line = !ready ? '无法获取群管理状态。' : !on ? '不会禁言成员或撤回他人的消息。' : app.S.paused ? '发言已暂停，恢复后才会管理群聊。' : able ? does : '仅在她担任管理员的群聊中生效。';
+  return html`<label class="warden ${on ? 'on' : ''}" data-key="warden">${face(72, on ? 'focus' : app.look)}<span class="main"><b>群管理</b><small>${line}</small><small>适用于所有群聊。</small>${said(app, 'govern')}</span>
+    <input class="switch" type="checkbox" role="switch" data-change="govern" aria-label="群管理"${attr('checked', on)}${attr('disabled', !ready || app.note('govern').busy)}></label>`;
 }
 
 function rules(app, on) {
   const s = app.S.settings.moderation || {}, c = app.S.controls, most = Math.min(5, s.muteMaxMinutes); // She never goes beyond five minutes.
   return html`<div class="rules ${on ? '' : 'resting'}" data-key="rules"${attr('inert', !on)}>
-    ${group('她能自己做什么', html`
-      ${toggle(app, 'controls.moderateMute', '禁言当面骂她的人', {sub: '要她真的生气了才会。'})}
-      ${toggle(app, 'controls.moderateRecall', '撤回骂人、骚扰和刷屏的消息', {sub: '同一句刷到 3 次才算刷屏。'})}
-      ${toggle(app, 'controls.moderateRelease', '气消了就提前解除禁言', {sub: '对方道歉，或者她自己不气了。'})}`, {key: 'may'})}
-    ${group('最多做到哪一步', html`
-      ${stepper(app, 'settings.moderation.muteMaxMinutes', '一次最多禁言', {min: 1, max: 5, value: most, unit: '分钟', sub: most > 2 ? `第一次 2 分钟，一天里再犯才会到 ${most} 分钟。` : ''})}
-      ${stepper(app, 'settings.moderation.perPersonDaily', '同一个人一天最多管', {min: 1, max: 2, unit: '次'})}
-      ${stepper(app, 'settings.moderation.perHour', '一小时最多动手', {min: 1, max: 5, unit: '次', sub: '所有群加在一起，解除禁言也算一次。'})}`, {key: 'limits'})}
+    ${group('允许的操作', html`
+      ${toggle(app, 'controls.moderateMute', '禁言辱骂她的人', {sub: '仅在她真正生气时执行。'})}
+      ${toggle(app, 'controls.moderateRecall', '撤回辱骂、骚扰和刷屏消息', {sub: '同一内容重复 3 次视为刷屏。'})}
+      ${toggle(app, 'controls.moderateRelease', '提前解除禁言', {sub: '对方道歉或她情绪平复后执行。'})}`, {key: 'may'})}
+    ${group('限制', html`
+      ${stepper(app, 'settings.moderation.muteMaxMinutes', '单次禁言上限', {min: 1, max: 5, value: most, unit: '分钟', sub: most > 2 ? `首次为 2 分钟，同一天内再次违规时最长 ${most} 分钟。` : ''})}
+      ${stepper(app, 'settings.moderation.perPersonDaily', '每人每天操作上限', {min: 1, max: 2, unit: '次'})}
+      ${stepper(app, 'settings.moderation.perHour', '每小时操作上限', {min: 1, max: 5, unit: '次', sub: '所有群聊合计，包括解除禁言。'})}`, {key: 'limits'})}
   </div>`;
 }
 
 const everywhere = (app, pick) => app.S.rooms.flatMap(r => (orderIn(app, r.room)?.[pick] || []).map(x => ({...x, room: r})));
 function muted(app, on) {
   const list = everywhere(app, 'active').filter(x => x.until > app.now).sort((a, b) => a.until - b.until);
-  if (!list.length) return on ? group('正在禁言的人', html`<div class="row"><span class="main quiet-line">现在没有。</span></div>`, {key: 'muted'}) : '';
-  return group('正在禁言的人', list.map(m => {
+  if (!list.length) return on ? group('禁言中的成员', html`<div class="row"><span class="main quiet-line">无</span></div>`, {key: 'muted'}) : '';
+  return group('禁言中的成员', list.map(m => {
     const key = 'free-' + m.id;
     return html`<div class="row" data-key="${m.id}">${picture('', m.name || '群', 34)}<span class="main">${m.name || '一位群友'}<small>${m.room.alias}，${freed(app, m.until)}</small></span>${said(app, key)}${on && m.can_release ? button('解除', 'free', m.id, {busy: app.note(key).busy}) : ''}</div>`;
-  }), {key: 'muted', note: on ? list.some(m => !m.can_release) ? '没有按钮的，要等它自己解开。' : '' : '管群关着，在这里解不开，到时间会自己解开。'});
+  }), {key: 'muted', note: on ? list.some(m => !m.can_release) ? '没有“解除”按钮的禁言将在到期后自动解除。' : '' : '群管理已关闭，无法在此解除。禁言将在到期后自动解除。'});
 }
 
 function places(app, on) {
-  return group('她在每个群里', app.S.rooms.map(r => {
+  return group('各群聊的参与方式', app.S.rooms.map(r => {
     const key = 'mode-' + r.room, [words, tone] = standing(app, r, on) || [];
     return html`<div class="row place-row" data-key="${r.room}">${picture(local(r.avatar), r.alias, 38)}<span class="main"><b class="cut">${r.alias}</b>${words ? html`<small class="${tone}">${words}</small>` : ''}${said(app, key)}</span>
-      <span class="seg" role="radiogroup" aria-label="她在「${r.alias}」怎么说话">${MODES.map(([v, name]) => html`<label><input type="radio" name="${key}" value="${v}" data-change="mode" data-arg="${r.room}"${attr('checked', r.mode === v)}><span>${name}</span></label>`)}</span></div>`;
-  }), {key: 'places', note: html`自然参与是她自己看着聊，想说才说。点名回复是叫到她或回复她才说。暂停是不说话，也不看新消息。`, aside: html`<a class="text" href="#settings/chats">选群</a>`});
+      <span class="seg" role="radiogroup" aria-label="在“${r.alias}”中的参与方式">${MODES.map(([v, name]) => html`<label><input type="radio" name="${key}" value="${v}" data-change="mode" data-arg="${r.room}"${attr('checked', r.mode === v)}><span>${name}</span></label>`)}</span></div>`;
+  }), {key: 'places', note: html`自然参与：由她自行决定何时发言。点名回复：仅在提到她或回复她时发言。暂停：不读取新消息，也不发言。`, aside: html`<a class="text" href="#settings/chats">选择群聊</a>`});
 }
 
 const PAST = {mute: x => `禁言 ${x.seconds ? Math.round(x.seconds / 60) + ' 分钟' : ''}`.trim(), recall: () => '撤回一条消息', release: () => '解除禁言'};
-const MARK = {sent: ['check', ''], unknown: ['info', '发出去了，不知道成了没有'], blocked: ['close', '没有动手，可能是没有权限、太晚了，或者次数用完了']};
+const MARK = {sent: ['check', ''], unknown: ['info', '已提交，结果未知'], blocked: ['close', '未执行。可能是权限不足、已超时或已达操作上限']};
 function lately(app, on) {
   const all = everywhere(app, 'recent').sort((a, b) => b.at - a.at), shown = app.ui.all ? all : all.slice(0, FIRST);
-  if (!all.length) return on ? group('最近动手', html`<div class="row"><span class="main quiet-line">这两天她没有管过谁。</span></div>`, {key: 'lately'}) : '';
-  return group('最近动手', html`${shown.map(x => {
+  if (!all.length) return on ? group('最近操作', html`<div class="row"><span class="main quiet-line">最近两天没有操作。</span></div>`, {key: 'lately'}) : '';
+  return group('最近操作', html`${shown.map(x => {
     const [pic, note] = MARK[x.status] || MARK.unknown, why = WHY[x.reason] || (x.status === 'blocked' ? '' : x.reason);
-    return html`<div class="row" data-key="${x.id}"><span class="work-mark ${x.status === 'sent' ? 'confirmed' : x.status}">${icon(pic)}</span><span class="main">${(PAST[x.action] || (() => '管了一下'))(x)}${why ? html`<span class="because">${why}</span>` : ''}<small>${[x.room.alias, note].filter(Boolean).join('，')}</small></span><span class="value">${when(x.at, app.now, app.zone)}</span></div>`;
-  })}${all.length > shown.length ? html`<div class="row">${text(`再看 ${all.length - shown.length} 条`, 'all')}</div>` : ''}`, {key: 'lately'});
+    return html`<div class="row" data-key="${x.id}"><span class="work-mark ${x.status === 'sent' ? 'confirmed' : x.status}">${icon(pic)}</span><span class="main">${(PAST[x.action] || (() => '执行了操作'))(x)}${why ? html`<span class="because">${why}</span>` : ''}<small>${[x.room.alias, note].filter(Boolean).join('，')}</small></span><span class="value">${when(x.at, app.now, app.zone)}</span></div>`;
+  })}${all.length > shown.length ? html`<div class="row">${text(`显示其余 ${all.length - shown.length} 条`, 'all')}</div>` : ''}`, {key: 'lately'});
 }
 
 export default {
@@ -95,12 +95,12 @@ export default {
   tick(app, beat) { if (beat % 6 === 0) scan(app); },
   view(app) {
     const S = app.S, on = !!S.current?.moderation?.enabled;
-    if (!S.rooms.length) return {body: html`<div class="page">${S.connected ? empty('还没有群', '先把她的 QQ 号拉进群，再选她去哪些群聊。', html`<a class="btn" href="#settings/chats">去选群</a>`) : empty('还没有群', 'QQ 没连上，她看不到有哪些群。', html`<a class="btn" href="#settings/system">看看 QQ 的状态</a>`)}</div>`};
+    if (!S.rooms.length) return {body: html`<div class="page">${S.connected ? empty('暂无群聊', '请先将她的账号加入 QQ 群，再选择要参与的群聊。', html`<a class="btn" href="#settings/chats">选择群聊</a>`) : empty('暂无群聊', '未连接 QQ，无法获取群聊列表。', html`<a class="btn" href="#settings/system">查看 QQ 状态</a>`)}</div>`};
     return {body: html`<div class="page keeping">
-      ${S.paused ? html`<p class="halt">${icon('pause')}<span>她暂停着，每个群都不说话，也不管群。</span>${said(app, 'pause')}${text('恢复发言', 'pause')}</p>` : ''}
+      ${S.paused ? html`<p class="halt">${icon('pause')}<span>发言已暂停，所有群聊均不回复，也不执行群管理。</span>${said(app, 'pause')}${text('恢复发言', 'pause')}</p>` : ''}
       ${warden(app, on)}
       ${muted(app, on)}
-      ${on || !S.current?.moderation ? '' : html`<p class="quiet" data-key="off">打开以后，下面两组才管用。现在改不了，之前的设置都留着。</p>`}
+      ${on || !S.current?.moderation ? '' : html`<p class="quiet" data-key="off">打开群管理后，可更改以下设置。</p>`}
       ${rules(app, on)}
       ${lately(app, on)}
       ${places(app, on)}
@@ -110,13 +110,13 @@ export default {
     all(app) { app.ui.all = true; app.draw(); },
     async govern(app, el) {
       const enabled = el.checked;
-      const ok = await app.confirm(enabled ? {title: '让她管群？', text: '所有群一起生效，她只在当上管理员的群里动手。她正在想的回复会放下。', yes: '让她管'}
-        : {title: '不让她管群了？', text: '所有群一起停，她正在想的回复会放下。已经禁言的人到时间自己解开，在这里也解不开。', yes: '停掉', bad: true});
+      const ok = await app.confirm(enabled ? {title: '要打开群管理吗？', text: '适用于所有群聊，仅在她担任管理员时执行。正在生成的回复将取消。', yes: '打开'}
+        : {title: '要关闭群管理吗？', text: '适用于所有群聊。正在生成的回复将取消。现有禁言将在到期后自动解除，且无法在此提前解除。', yes: '关闭', bad: true});
       if (!ok) return app.draw();
       await app.run('govern', async () => {
         try { app.S = await app.api('govern', {room: app.S.current.room, enabled}); }
-        catch (e) { throw Error(/检查参数/.test(e.message) ? '管群的规则文件不见了，或者被改过，所以开关不了。到「维护」里重启她一次再试。' : e.message); }
-      }, enabled ? '打开了' : '停掉了');
+        catch (e) { throw Error(/检查参数/.test(e.message) ? '群管理规则文件缺失或已被修改。请在“维护”中重新启动后再试。' : e.message); }
+      }, enabled ? '已打开' : '已关闭');
       scan(app);
     },
     mode: (app, el) => app.run('mode-' + el.dataset.arg, async () => {
@@ -128,7 +128,7 @@ export default {
     async free(app, el) {
       const m = everywhere(app, 'active').find(x => x.id === el.dataset.arg);
       if (!m) return app.draw();
-      if (!await app.confirm({title: `解除${m.name ? `对${m.name}` : '这个人'}的禁言？`, text: `对方在「${m.room.alias}」马上能说话，群里看得到。`, yes: '解除禁言'})) return;
+      if (!await app.confirm({title: `要解除${m.name ? `对${m.name}` : '此人'}的禁言吗？`, text: `对方可立即在“${m.room.alias}”中发言，群成员可以看到。`, yes: '解除禁言'})) return;
       await app.run('free-' + m.id, async () => {
         await app.api('release-mute', {room: m.room.room, id: m.id});
         // QQ answers a moment later, so look again before calling it done.
@@ -136,7 +136,7 @@ export default {
         await Promise.all([app.refresh(), scan(app)]);
       });
       const key = 'free-' + m.id;
-      if (!app.note(key).error && everywhere(app, 'active').some(x => x.id === m.id)) { app.notes.set(key, {wait: '已经提交，等 QQ 确认'}); app.draw(); }
+      if (!app.note(key).error && everywhere(app, 'active').some(x => x.id === m.id)) { app.notes.set(key, {wait: '已提交，等待 QQ 确认'}); app.draw(); }
     },
   },
 };

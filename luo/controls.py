@@ -42,7 +42,7 @@ def openai_api(home,c):
 
 BASE='gpt-6.1-terra'
 DEFAULTS=dict(route='auto',retry=True,cooldown=600,stickers='lively',lookup='adaptive',casual=True,tone=True,oldvoice=True,
-              threads=True,writer=True,mate=False,bili_card=True,background=True,recipes=True,collect=True,review=True,
+              threads=True,writer=True,mate=True,bili_card=True,background=True,recipes=True,collect=True,review=True,
               moderateMute=True,moderateRecall=True,moderateRelease=True,shield=True,
               channelModel=BASE,apiModel=BASE,apiProfiles=[],apiProfile='',**PROVIDERS)
 MODELS={'channelModel':'subscription','apiModel':'api'}
@@ -60,7 +60,8 @@ def version(data):
 
 def validate(d):
     if type(d) is not dict:raise ValueError()
-    if 'mate' not in d:d=dict(d,mate=DEFAULTS['mate'])
+    if 'mate' not in d:d=dict(d,mate=True)
+    if d['mate'] is not True:raise ValueError()
     if 'shield' not in d:d=dict(d,shield=DEFAULTS['shield'])
     if 'bili_card' not in d:d=dict(d,bili_card=DEFAULTS['bili_card'])
     if 'writer' not in d:d=dict(d,writer=DEFAULTS['writer'])
@@ -104,7 +105,9 @@ def edit_profile(app,p):
     return dict(saved=True,version=version(app.controls),id=ident)
 
 # Older builds refuse unknown keys in controls.json, so a rollback must not meet these there.
-SIDE=dict(mate='mate.json',shield='shield.json')
+SIDE=dict(shield='shield.json')
+# There is one way of chatting. The key stays for the code that reads it; mate.json is left for older builds.
+APART={'mate',*SIDE}
 
 def _side(home,k):
     path=home/SIDE[k]
@@ -119,7 +122,7 @@ def _store(home,d):
     if changed and os.path.lexists(path):
         with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as fp:
             previous=fp.read()
-    kept={k:v for k,v in d.items() if k not in SIDE}
+    kept={k:v for k,v in d.items() if k not in APART}
     emoji_library._write(path,json.dumps(kept,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())
     for i,k in enumerate(changed):
         try:
@@ -143,7 +146,7 @@ def load(home):
 
 # These fields are read by the gateway, including the paid fallback policy.
 CLIENT_KEYS={'route','retry','cooldown','apiProfile','apiProfiles',*MODELS,*PROVIDERS}
-REVOKE_KEYS={'mate','lookup','background',*(k for k in DEFAULTS if k.startswith('moderate'))}
+REVOKE_KEYS={'lookup','background',*(k for k in DEFAULTS if k.startswith('moderate'))}
 
 def client_change(current,patch,credentials):
     return bool(credentials) or any(patch[k]!=current[k] for k in CLIENT_KEYS & patch.keys())

@@ -46,7 +46,7 @@ export function tide(app, time, names) {
     const before = parts[i - 1] ? slope(parts[i - 1], p) : 0, after = parts[i + 1] ? slope(p, parts[i + 1]) : 0;
     return [p.from + before, p.to - after].map(x => html`<stop offset="${(x / 1440).toFixed(4)}" style="stop-color:var(--${p.phase})"/>`);
   });
-  return html`<div class="tide" role="group" aria-label="她一天的安排">
+  return html`<div class="tide" role="group" aria-label="每日安排">
     <svg viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="tide-water">${stops}</linearGradient><linearGradient id="tide-deep" x2="0" y2="1"><stop offset=".2" stop-color="#fff" stop-opacity=".2"/><stop offset=".62" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#050d2e" stop-opacity=".2"/></linearGradient></defs>
       <path class="tide-back" d="${line}V100H0Z" fill="url(#tide-water)"/>
@@ -54,7 +54,7 @@ export function tide(app, time, names) {
       <path class="tide-line" d="${line}"/>
     </svg>
     ${parts.map(p => {
-      const name = names[p.phase] || '没起名', here = at >= p.from && at < p.to;
+      const name = names[p.phase] || '未命名', here = at >= p.from && at < p.to;
       return html`<button type="button" class="tide-part" data-key="tide-${p.from}" data-do="slot-show" data-arg="${p.at}"${attr('aria-current', here, 'time')} style="left:${(p.from / 14.4).toFixed(3)}%;width:${((p.to - p.from) / 14.4).toFixed(3)}%" aria-label="${p.at} 到 ${p.until}，${name}" title="${p.at} 到 ${p.until}，${name}"><b${attr('class', name.length > 2, 'long')}>${name}</b><small>${span(minutes(p.at), minutes(p.until))}</small></button>`;
     })}
     <span class="tide-now" style="left:${(at / 14.4).toFixed(3)}%;bottom:${depth(parts, at).toFixed(1)}%">${face(38, app.look)}</span>

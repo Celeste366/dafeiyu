@@ -6,10 +6,10 @@ import {status} from './ui-status.mjs';
 import * as owner from './ui-owner.mjs';
 
 const texts = ({owner_name: name = '机主', defaults}) => ({
-  persona: {title: '她的性格', path: 'settings.persona', max: 900, note: `她每次开口前都会先看这段。和你的关系另外写，这里不要提到${name}。`, rows: 12,
-    check: v => !v ? '性格不能空着，可以点「恢复默认」。' : v !== defaults?.persona && v.includes(name) ? `和${name}有关的，写到「和你的关系」里。` : ''},
-  relationship: {title: '和你的关系', path: 'settings.relationship', max: 600, note: '私聊和群里只跟你说话时，她会参考这段。', rows: 6, tidy: v => v.replace(/\s*\n+\s*/g, ' '), check: v => v ? '' : '这段不能空着，可以点「恢复默认」。'},
-  overlay: {title: '长期要求', max: 6000, note: '你定的规矩，每次说话前都会看，群里和私聊都算。她不会把原话说出去，写在里面的链接可以发。留空就是没有。', rows: 8, check: () => ''},
+  persona: {title: '性格', path: 'settings.persona', max: 900, note: `每次发言前都会参考。与主人的关系请单独填写，此处不要提及${name}。`, rows: 12,
+    check: v => !v ? '请填写性格，或选择“恢复默认”。' : v !== defaults?.persona && v.includes(name) ? `与${name}有关的内容，请写在“与主人的关系”中。` : ''},
+  relationship: {title: '与主人的关系', path: 'settings.relationship', max: 600, note: '在私聊或群聊中单独与主人对话时参考。', rows: 6, tidy: v => v.replace(/\s*\n+\s*/g, ' '), check: v => v ? '' : '请填写此项，或选择“恢复默认”。'},
+  overlay: {title: '长期要求', max: 6000, note: '适用于所有群聊和私聊，每次发言前都会参考。她不会透露原文，但可以发送其中的链接。', rows: 8, check: () => ''},
 });
 const value = (app, id) => id === 'overlay' ? app.ws?.overlay || '' : app.get(texts(app.S)[id].path) || '';
 const original = (app, id) => id === 'overlay' ? app.ws?.overlay_default || '' : app.S.defaults?.[id] || '';
@@ -24,11 +24,11 @@ function editor(app, id) {
 }
 function tasteEditor(app) {
   const d = app.ui.draft;
-  return html`<form data-submit="taste-save"><h2>${d.at < 0 ? '加一条口味' : '改这条口味'}</h2><p>聊到这些，她会更有话说，也会按这个态度说。</p>
-    <label class="field"><span>话题</span><input class="input" name="topic" value="${d.topic}" maxlength="20" placeholder="比如：动画电影" autocomplete="off"></label>
-    <label class="field"><span>她怎么看</span><input class="input" name="stance" value="${d.stance}" maxlength="80" placeholder="比如：喜欢用画面讲故事" autocomplete="off"></label>
+  return html`<form data-submit="taste-save"><h2>${d.at < 0 ? '添加喜好' : '编辑喜好'}</h2><p>谈到这些话题时，她会更积极，并表达相应的态度。</p>
+    <label class="field"><span>话题</span><input class="input" name="topic" value="${d.topic}" maxlength="20" placeholder="例如：动画电影" autocomplete="off"></label>
+    <label class="field"><span>态度</span><input class="input" name="stance" value="${d.stance}" maxlength="80" placeholder="例如：喜欢用画面讲故事" autocomplete="off"></label>
     ${d.error ? html`<p class="bad-text" style="margin-top:12px" role="alert">${d.error}</p>` : ''}
-    <div class="foot">${d.at >= 0 ? html`<span class="said">${text('删掉这条', 'taste-drop', '', {cls: 'bad'})}</span>` : ''}<button type="button" class="btn" data-do="sheet-no">取消</button><button class="btn go">保存</button></div></form>`;
+    <div class="foot">${d.at >= 0 ? html`<span class="said">${text('删除', 'taste-drop', '', {cls: 'bad'})}</span>` : ''}<button type="button" class="btn" data-do="sheet-no">取消</button><button class="btn go">保存</button></div></form>`;
 }
 
 const block = (app, id, body, ready = true) => html`<section class="group" data-key="${id}"><header><h2>${texts(app.S)[id].title}</h2>${said(app, id === 'overlay' ? 'overlay' : texts(app.S)[id].path)}${ready ? html`<button type="button" class="btn" data-do="edit" data-arg="${id}">编辑</button>` : ''}</header><div class="block clear" data-lens>${body}</div></section>`;
@@ -37,8 +37,8 @@ const prose = words => html`<div class="prose">${words}</div>`;
 function rules(app) {
   if (app.ws?.available === false) return '';
   const now = app.ws?.overlay;
-  if (typeof now !== 'string') return block(app, 'overlay', app.wsError ? html`<div class="row"><span class="main">没读到之前写的要求<small>${app.wsError}</small></span>${button('再试一次', 'rules-again')}</div>` : waiting(), false);
-  return block(app, 'overlay', now ? prose(now) : html`<div class="row"><span class="main">现在没有额外的要求。<small>有想让她一直记住的规矩，写在这里。</small></span></div>`);
+  if (typeof now !== 'string') return block(app, 'overlay', app.wsError ? html`<div class="row"><span class="main">无法载入长期要求<small>${app.wsError}</small></span>${button('重试', 'rules-again')}</div>` : waiting(), false);
+  return block(app, 'overlay', now ? prose(now) : html`<div class="row"><span class="main">暂无长期要求。<small>可添加需要她始终遵守的规则。</small></span></div>`);
 }
 
 export default {
@@ -50,8 +50,8 @@ export default {
       ${block(app, 'persona', prose(value(app, 'persona')))}
       ${owner.block(app)}
       ${block(app, 'relationship', prose(value(app, 'relationship')))}
-      <section class="group" data-key="tastes"><header><h2>她的口味</h2>${said(app, 'settings.tastes')}${tastes.length < 60 ? button('加一条', 'taste', -1) : ''}</header>
-        <div class="block clear" data-lens>${tastes.length ? tastes.map((t, i) => html`<button type="button" class="row" data-do="taste" data-arg="${i}"><span class="main">${t.topic}<small>${t.stance}</small></span>${icon('go', 'go')}</button>`) : html`<div class="row"><span class="main">还没有写过口味。<small>写几条她喜欢和讨厌的，她说话会更有自己的想法。</small></span></div>`}</div></section>
+      <section class="group" data-key="tastes"><header><h2>喜好</h2>${said(app, 'settings.tastes')}${tastes.length < 60 ? button('添加', 'taste', -1) : ''}</header>
+        <div class="block clear" data-lens>${tastes.length ? tastes.map((t, i) => html`<button type="button" class="row" data-do="taste" data-arg="${i}"><span class="main">${t.topic}<small>${t.stance}</small></span>${icon('go', 'go')}</button>`) : html`<div class="row"><span class="main">暂无喜好。<small>添加她喜欢或讨厌的事物，让她的表达更有主见。</small></span></div>`}</div></section>
       ${rules(app)}
     </div>`};
   },
@@ -63,18 +63,18 @@ export default {
     'text-first': app => { const d = app.ui.draft; d.text = original(app, d.id); document.querySelector('#sheet textarea').value = d.text; app.draw(); },
     'text-save': async app => {
       const d = app.ui.draft, t = texts(app.S)[d.id], next = (t.tidy || (v => v))(d.text.trim());
-      d.error = next.length > t.max ? `最多 ${t.max} 个字，现在多了 ${next.length - t.max} 个。` : t.check(next);
+      d.error = next.length > t.max ? `不能超过 ${t.max} 个字，请删减 ${next.length - t.max} 个字。` : t.check(next);
       if (d.error) return app.draw();
       if (next === (d.id === 'overlay' ? app.ws?.overlay : app.get(t.path))) return app.close();
       const ok = d.id === 'overlay' ? await app.run('overlay', async () => { app.ws = {...app.ws, ...await app.api('ws-overlay', {text: next})}; }, '已保存') : await app.save(t.path, next);
       if (ok) return app.close();
-      d.error = app.note(d.id === 'overlay' ? 'overlay' : t.path).error || '没有保存成功。';
+      d.error = app.note(d.id === 'overlay' ? 'overlay' : t.path).error || '无法保存。';
       app.draw();
     },
     taste: (app, el) => { const at = Number(el.dataset.arg); app.ui.draft = {at, topic: '', stance: '', ...app.S.settings.tastes[at], error: ''}; app.open(() => tasteEditor(app)); },
     'taste-save': async (app, form) => {
       const d = app.ui.draft, list = [...app.S.settings.tastes], item = {topic: form.elements.topic.value.trim(), stance: form.elements.stance.value.trim()};
-      Object.assign(d, item, {error: item.topic && item.stance ? '' : '两格都要写。'});
+      Object.assign(d, item, {error: item.topic && item.stance ? '' : '请填写话题和态度。'});
       if (d.error) return app.draw();
       if (d.at < 0) list.push(item); else list[d.at] = item;
       if (await app.save('settings.tastes', list)) app.close(); else { d.error = app.note('settings.tastes').error; app.draw(); }

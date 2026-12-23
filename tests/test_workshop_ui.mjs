@@ -102,7 +102,7 @@ function setup(state = fixture) {
   }});
   Object.assign(app, {
     ws: structuredClone(state),
-    S: {now, settings: {timezone: sample.settings.timezone}, controls: {lookup: 'adaptive', mate: false},
+    S: {now, settings: {timezone: sample.settings.timezone}, controls: {lookup: 'adaptive'},
       rooms: [{room: 'sample-room', alias: '示例群'}], usage: {}, connected: true,
       modelLink: {available: true, selected: 'subscription'}, restart: structuredClone(state.updates?.restart)},
     room: 'sample-room',
@@ -133,13 +133,13 @@ await check('which jobs are open, their states, and their collapsed summaries', 
   const active = render(app), past = render(app, 'history');
   const queued = row(active, 'job-j1'), grant = row(active, 'job-j2');
   const finished = row(past, 'job-j3'), update = row(active, 'job-j5');
-  contains(active, '想让她学会什么', 'data-submit="teach"', '正在学');
-  contains(queued, '写工具 ' + escaped, '排着队', '前面还有 1 件。', 'aria-expanded="false"');
-  contains(grant, '改群名', '等你给权限', '她要用一项 QQ 权限');
-  contains(finished, '记笔记', '做完了，没有要装的改动', 'aria-expanded="false"');
+  contains(active, '描述需要的新能力', 'data-submit="teach"', '学习中');
+  contains(queued, '写工具 ' + escaped, '排队中', '前面还有 1 项任务。', 'aria-expanded="false"');
+  contains(grant, '改群名', '等待授权', '需要一项 QQ 权限');
+  contains(finished, '记笔记', '已完成，无需安装', 'aria-expanded="false"');
   omits(active, '记笔记');
   omits(finished, 'write_file', 'data-do="diff"');
-  contains(update, '调整提示', '等你同意');
+  contains(update, '调整提示', '等待批准');
   noInjection(active + past);
 });
 
@@ -151,11 +151,11 @@ await check('opening job details keeps thoughts, results, queue details and tech
   contains(row(active, 'job-j1'), '前面还有 1 个任务 ' + escaped);
   contains(finished, 'aria-expanded="true"', '总结 ' + escaped, '想 ' + escaped, '结果 ' + escaped, 'write_file');
   omits(finished, 'data-do="diff"');
-  contains(changed, '装好了', '调整后的总结 ' + escaped, '测试过了，等你装', '试了 420 项，都过了。');
+  contains(changed, '已安装', '调整后的总结 ' + escaped, '测试已通过，待安装', '已测试 420 项，全部通过。');
   assert.deepEqual(args(changed, 'diff'), ['p2', 'p4&quot;' + escaped]);
-  assert(changed.indexOf('调整后的总结 ' + escaped) < changed.indexOf('看改了什么'), 'a job summary precedes its patches');
+  assert(changed.indexOf('调整后的总结 ' + escaped) < changed.indexOf('查看更改'), 'a job summary precedes its patches');
   omits(everyday(changed), 'p2', 'p4');
-  contains(past, '装上后出了问题，已经退回', '健康检查 ' + escaped);
+  contains(past, '安装后出现问题，已恢复上一版本', '健康检查 ' + escaped);
   noInjection(active + past);
 });
 
@@ -175,11 +175,12 @@ await check('completed jobs may be retried even with a pending patch', async () 
 await check('ability source, old versions, hooks and unsaved workspace changes', async () => {
   const {app, calls} = setup();
   const known = render(app, 'known');
-  contains(known, '她会的', '正文 ' + escaped, '描述 ' + escaped, 'before_turn', '每次说话前后自己跑一遍');
+  contains(known, '已掌握', '正文 ' + escaped, '描述 ' + escaped);
+  omits(known, 'before_turn');
   noInjection(known);
   await skills.actions.ability(app, el('tool-page_text'));
   const sheet = () => String(app.sheet());
-  contains(sheet(), '改好前用的还是现在这一版', '第 1 版', '第 2 版', '换成这一版', '正在用', '看代码');
+  contains(sheet(), '完成前仍使用当前版本', '第 1 版', '第 2 版', '使用此版本', '使用中', '查看代码');
   assert.deepEqual(args(sheet(), 'version'), ['tool-page_text|1']);
   app.reply = () => ({path: 'tools/page_text.py', text: 'print("' + injection + '")\n</pre><script>x</script>'});
   await skills.actions.code(app, el('tools/page_text.py'));
@@ -196,11 +197,11 @@ await check('QQ and update approvals show the scope, consequences and folded dif
   const pending = row(shown, todos(app).find(t => t.id === 'p1').key);
   const ready = row(shown, todos(app).find(t => t.id === 'p2').key);
   const granted = render(app, 'grants');
-  contains(qq, '设置群名 ' + escaped, '原因 ' + escaped, '一直允许', '不行', '以后每个群和私聊都允许', '会改动 QQ 上的内容');
-  contains(pending, '改回复 ' + escaped, '受保护的文件', '技术细节', '+' + escaped, '同意，先跑测试');
-  contains(ready, '她的更新测试通过了，可以装', '约半分钟不能说话');
+  contains(qq, '设置群名 ' + escaped, '原因 ' + escaped, '始终允许', '拒绝', '在所有群聊和私聊中允许', '将更改 QQ 上的内容');
+  contains(pending, '改回复 ' + escaped, '受保护的文件', '技术细节', '+' + escaped, '批准并测试');
+  contains(ready, '更新已通过测试，可以安装', '约 30 秒内无法回复');
   assert.deepEqual(args(ready, 'todo-yes').length, 1);
-  contains(granted, '每个群和私聊', '踢人 ' + escaped, '收回');
+  contains(granted, '所有群聊和私聊', '踢人 ' + escaped, '撤销');
   assert.equal(args(granted, 'revoke').length, 1);
   omits(render(app, 'known'), 'data-do="todo-yes"');
   omits(render(app, 'history'), 'data-do="todo-yes"');
@@ -210,26 +211,26 @@ await check('QQ and update approvals show the scope, consequences and folded dif
 await check('a standing QQ grant can be revoked', () => {
   const {app} = setup();
   const approval = cards(app);
-  contains(approval, '一直允许', '以后每个群和私聊都允许');
-  contains(render(app, 'grants'), '收回');
+  contains(approval, '始终允许', '在所有群聊和私聊中允许');
+  contains(render(app, 'grants'), '撤销');
 });
 
 await check('an approval says whether anything happens at once', () => {
   const {app} = setup();
-  assert.match(cards(app), /不会马上做刚才那件事/, 'allowing does not repeat a call from a chat');
+  assert.match(cards(app), /不会自动重新执行之前的操作/, 'allowing does not repeat a call from a chat');
   const job = app.ws.jobs.find(j => j.id === 'j2');
   job.grant_action = 'set_group_name';
   const card = cards(app);
-  omits(card, '不会马上做刚才那件事');
-  contains(card, '等着它的「改群名」会马上接着做');
+  omits(card, '不会自动重新执行之前的操作');
+  contains(card, '等待中的“改群名”将立即继续');
   job.grant_action = 'set_group_ban';
-  contains(cards(app), '不会马上做刚才那件事');
+  contains(cards(app), '不会自动重新执行之前的操作');
 });
 
 await check('the unavailable workshop explains why without injecting its reason', () => {
   const {app} = setup({available: false, reason: '还没有完成 QQ 接入 ' + injection});
   const html = render(app);
-  contains(html, '接好 QQ 以后，她才能学新东西。');
+  contains(html, '连接 QQ 后才能学习新能力。');
   assert.match(html, /<textarea\b[^>]*\bdisabled\b/);
   noInjection(html);
 });
@@ -244,12 +245,12 @@ await check('unavailable update service explains that changes can only be saved'
   const {app} = setup({...fixture, updates: {available: false, patches: [{id: 'p1', job: 'j5', reason: '示例'}]}});
   await skills.actions.work(app, el('job-j5'));
   const html = render(app) + render(app, 'history');
-  assert.match(text(html), /(?:没(?:有)?准备好|未就绪).{0,80}(?:只能|只会)(?:保存|存下)/s, 'updates unavailable should explain saves without installation');
+  assert.match(text(html), /尚未就绪.{0,80}将保存但不会安装/s, 'updates unavailable should explain saves without installation');
 });
 
 await check('only unsuperseded failed tool builds and ongoing work stay active', () => {
   const {app} = setup({available: true, updates: {available: true}});
-  contains(render(app), '现在没有在学的东西。');
+  contains(render(app), '暂无进行中的任务。');
   const attempt = (id, key, status, version, kind = 'tool', title = '同名工具') => ({id, key, kind, title, status, version, time: now - version});
   app.S.forge = {
     tools: [attempt('installed', 'notes', 'live', 6), {...attempt('candidate', 'draft', 'live', 5), candidate: true},
@@ -282,11 +283,11 @@ await check('submitting a goal keeps the draft through failure and clears it aft
   contains(render(app), '草稿 &lt;b&gt;');
   render(app, 'history');
   contains(render(app), '草稿 &lt;b&gt;');
-  app.reply = () => { throw Error('暂时无法提交，请再试一次。'); };
+  app.reply = () => { throw Error('暂时无法提交，请重试。'); };
   try {
     await skills.actions.teach(app, form);
     assert.equal(field.value, goal);
-    contains(render(app), '草稿 &lt;b&gt;', '暂时无法提交，请再试一次。');
+    contains(render(app), '草稿 &lt;b&gt;', '暂时无法提交，请重试。');
     app.reply = () => app.ws;
     await skills.actions.teach(app, form);
     assert.equal(field.value, '');
@@ -398,7 +399,7 @@ for (const [name, id, allow, route, payload] of [
 
 await check('an update refused by the service keeps its reason and unrelated approvals', async () => {
   const {app, calls} = setup();
-  const reason = '这条待办已处理或已失效';
+  const reason = '此请求已处理或已失效';
   app.reply = () => { throw Error(reason); };
   await decide(app, 'p1', true);
   const shown = cards(app);
@@ -411,7 +412,7 @@ await check('a failed update offers another test and sends exactly the patch ID'
   const html = render(app);
   assert.deepEqual(args(row(html, 'patch-p3'), 'redo'), ['patch-p3']);
   await skills.actions.work(app, el('patch-p3'));
-  contains(render(app), '测试没过，没有装上', '失败 ' + escaped);
+  contains(render(app), '测试未通过，未安装', '失败 ' + escaped);
   await skills.actions.redo(app, el('patch-p3'));
   assert.deepEqual(calls, [['ws-update-request', {patch_id: 'p3', open: []}]]);
 });
@@ -420,7 +421,7 @@ await check('incidents and repairs have separate actions and diagnostics are esc
   const {app, calls, prompts} = setup();
   await skills.actions.work(app, el('fault-i1'));
   const html = render(app);
-  contains(html, '用的时候坏了', 'Trace ' + escaped, '她修不好', '再试一次', '不修了');
+  contains(html, '工具故障', 'Trace ' + escaped, '修复失败', '重试', '停止修复');
   assert.deepEqual(args(row(html, 'fault-i1'), 'drop'), ['fault-i1']);
   noInjection(html);
   await skills.actions.drop(app, el('fault-i1'));
@@ -431,7 +432,7 @@ await check('incidents and repairs have separate actions and diagnostics are esc
 await check('restart and rollback are confined to maintenance and require confirmation', async () => {
   const {app, calls, prompts} = setup();
   omits(render(app) + render(app, 'history'), 'data-do="restart"', 'data-do="rollback"');
-  contains(upkeep(app), '新版本装好了', '现在就换上', '最晚', '换回上一版');
+  contains(upkeep(app), '新版本已准备就绪', '立即安装', '最晚', '恢复上一版本');
   assert.equal(args(upkeep(app), 'restart').length, 1);
   assert.equal(args(upkeep(app), 'rollback').length, 1);
   app.answer = false;
@@ -450,27 +451,27 @@ await check('maintenance distinguishes observation, busy replies and idle restar
   const {app, calls, prompts} = setup();
   app.S.restart = {waiting: null, probation: {patch_id: 'p2', running: true, restarted_at: now, seconds: 600}, busy: true};
   const probation = upkeep(app);
-  contains(probation, '新版本刚换上，正在观察', '出了问题会自己换回上一版', 'data-do="restart"');
-  omits(probation, '现在就换上');
+  contains(probation, '新版本已安装，正在检查', '将自动恢复上一版本', 'data-do="restart"');
+  omits(probation, '立即安装');
   app.answer = false;
   await system.actions.restart(app);
-  contains(prompts[0].text, '这一句会放弃');
+  contains(prompts[0].text, '正在生成的回复将取消');
   assert.deepEqual(calls, []);
   app.S.restart = {waiting: null, probation: null, busy: false};
-  contains(upkeep(app), '一切正常', 'data-do="restart"');
-  omits(upkeep(app), '正在观察', '现在就换上');
+  contains(upkeep(app), '运行正常', 'data-do="restart"');
+  omits(upkeep(app), '正在观察', '立即安装');
 });
 
 await check('maintenance explains how to restart when the service has no restart control', () => {
   const {app} = setup();
   app.S.restart = null;
-  contains(upkeep(app), '要到这台 Mac 上操作');
+  contains(upkeep(app), '请在这台 Mac 上操作');
 });
 
 await check('the learning budget shows usage, size choices, and today-only bonus', async () => {
   const {app, calls} = setup();
   const html = render(app);
-  contains(html, '学东西用多少额度', '今天用了 25%', '500,000', '2,000,000', '今天再多给一点', '只管今天', '半天的量');
+  contains(html, '学习额度', '今日已用 25%', '500,000', '2,000,000', '今日临时额度', '仅今天有效', '半天的额度');
   const bonus = html.match(/<select\b[^>]*data-change="dev-bonus"[^>]*>[\s\S]*?<\/select>/)?.[0] || '';
   contains(bonus, 'value="1000000"');
   await skills.actions['dev-bonus'](app, el('', '1000000'));
@@ -500,7 +501,7 @@ await check('the long-term rules editor escapes the draft, validates length and 
   persona.actions['text-type'](app, el('', '字'.repeat(6001)));
   await persona.actions['text-save'](app);
   assert.deepEqual(calls, []);
-  contains(String(app.sheet()), '最多 6000 个字');
+  contains(String(app.sheet()), '不能超过 6000 个字');
   persona.actions['text-type'](app, el('', '新准则 <i>'));
   await persona.actions['text-save'](app);
   assert.equal(app.sheet, null);

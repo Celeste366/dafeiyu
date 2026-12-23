@@ -90,7 +90,7 @@ class CardRoutesTest(fixture.ManualControls):
             db.execute("INSERT INTO self_diary(room,day,mood) VALUES(?,'2026-12-21','还行')", (fixture.ROOM,))
         self.assertEqual(self.app.state(fixture.ROOM)["current"]["notes"]["diary"][0]["mood"], "还行")
         self.app.moderator = NS(status=lambda _: {}, revoke=lambda: None)
-        self.assertEqual(self.post("diary-clear")["current"]["notes"], dict(on=False, vibe="", memes=[], ongoing=[], diary=[]))
+        self.assertEqual(self.post("diary-clear")["current"]["notes"], dict(on=True, vibe="", memes=[], ongoing=[], diary=[]))
 
 
 # The base class brings its own cases; they already run in their own file.

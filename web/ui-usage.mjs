@@ -5,9 +5,9 @@ import {lead, pick, wan, words} from './ui-settings-kit.mjs';
 
 const QUIET = 92; // per cent; past this she speaks only when spoken to
 const PARTS = [['chat', '聊天'], ['notes', '日记和印象'], ['other', '其他']];
-const TIMES = [[0, '0，不让她说话'], [200, '200 次'], [500, '500 次'], [1000, '1,000 次'], [1500, '1,500 次'], [2000, '2,000 次']];
+const TIMES = [[0, '0（停止回复）'], [200, '200 次'], [500, '500 次'], [1000, '1,000 次'], [1500, '1,500 次'], [2000, '2,000 次']];
 const amounts = (zero, list) => [[0, zero], ...list.map(n => [n * 1e4, `${num(n)} 万字`])];
-const AMOUNTS = amounts('0，不让她说话', [50, 100, 200, 400, 600, 800]);
+const AMOUNTS = amounts('0（停止回复）', [50, 100, 200, 400, 600, 800]);
 
 const part = (n, all) => all ? n / all * 100 : 100;
 const resets = app => app.S.usage.resets_at || (Math.floor(app.now / 86400) + 1) * 86400;
@@ -16,12 +16,12 @@ const back = app => when(resets(app), app.now, app.zone);
 function today(app) {
   const u = app.S.usage, off = !u.daily_calls || !u.daily_tokens;
   const share = Math.max(part(u.calls, u.daily_calls), part(u.charged_tokens, u.daily_tokens)), shown = Math.min(100, Math.round(share));
-  const [tone, head, line] = off ? ['bad', '每日上限是 0，她现在不说话', '在下面调高，她就能接着聊。']
-    : share >= 100 ? ['bad', '今天的额度用完了', `${back(app)} 恢复，之前她不会说话。`]
-    : u.quiet ? ['warn', `今天用了 ${shown}%，快用完了`, `没人叫她时不再主动开口，叫她还会回。${back(app)} 恢复。`]
-    : ['ok', `今天用了 ${shown}%`, `${share < 50 ? '还很够。' : '用掉一大半了，还不影响她说话。'}${back(app)} 重新开始算。`];
-  return lead(tone, head, line, '', off ? '' : html`<div class="meter" role="meter" aria-label="今天的额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${shown}"><i style="width:${shown}%"></i><b style="left:${QUIET}%"></b></div>
-    <div class="meter-note"><span>想了 ${num(u.calls)} 次，最多 ${num(u.daily_calls)} 次</span><span>读写了 ${words(u.charged_tokens)}，最多 ${words(u.daily_tokens)}</span><span class="mark">过了竖线，她就不主动开口了</span></div>`);
+  const [tone, head, line] = off ? ['bad', '每日上限为 0，已停止回复', '提高上限后恢复回复。']
+    : share >= 100 ? ['bad', '今日额度已用完', `${back(app)} 恢复。在此之前不会回复。`]
+    : u.quiet ? ['warn', `今日已用 ${shown}%，即将用完`, `已停止主动发言，提到她时仍会回复。${back(app)} 恢复。`]
+    : ['ok', `今日已用 ${shown}%`, `${share < 50 ? '额度充足。' : '已使用一半以上，回复不受影响。'}${back(app)} 重置。`];
+  return lead(tone, head, line, '', off ? '' : html`<div class="meter" role="meter" aria-label="今日额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${shown}"><i style="width:${shown}%"></i><b style="left:${QUIET}%"></b></div>
+    <div class="meter-note"><span>调用 ${num(u.calls)} 次，上限 ${num(u.daily_calls)} 次</span><span>处理 ${words(u.charged_tokens)}，上限 ${words(u.daily_tokens)}</span><span class="mark">超过竖线后停止主动发言</span></div>`);
 }
 
 /** The next round number that is easy to read on an axis. */
@@ -34,23 +34,23 @@ const dayOf = d => Date.parse(d.day + 'T12:00:00Z') / 1000;
 
 function history(app) {
   const h = app.history || {}, days = h.days || [], max = Math.max(0, ...days.map(d => d.tokens));
-  if (!h.days) return h.error ? empty('没读到最近的用量', h.error, button('再试一次', 'history')) : waiting();
-  if (!max) return empty('这两周还没有用量', '她聊起来以后，每天用了多少都会记在这里。');
+  if (!h.days) return h.error ? empty('无法载入用量', h.error, button('重试', 'history')) : waiting();
+  if (!max) return empty('最近两周没有用量', '开始聊天后，每日用量将显示在这里。');
   const limit = app.S.usage.daily_tokens, top = ceiling(limit > max * 1.6 ? max : Math.max(max, limit)), last = days.length - 1;
   const at = app.ui.peek ?? app.ui.day ?? last, d = days[at];
   const name = (x, i) => i === last ? '今天' : clock(dayOf(x), app.zone, {month: 'long', day: 'numeric'});
   const share = (n, all) => all ? `，占 ${Math.round(n / all * 100)}%` : '';
-  return html`<div class="read"><div><b>${name(d, at)}</b><strong>${d.tokens ? words(d.tokens) : '没有用'}</strong>${d.calls ? html`<small>想了 ${num(d.calls)} 次</small>` : ''}</div>
+  return html`<div class="read"><div><b>${name(d, at)}</b><strong>${d.tokens ? words(d.tokens) : '无用量'}</strong>${d.calls ? html`<small>调用 ${num(d.calls)} 次</small>` : ''}</div>
       <ul>${PARTS.map(([id, label]) => html`<li class="${id}"><i></i>${label}<b class="num">${wan(d[id])}</b></li>`)}</ul></div>
     <div class="plot">
       ${(limit === top ? [.5] : [1, .5]).map(y => html`<i class="grid" style="bottom:${y * 100}%"><span>${wan(top * y)}</span></i>`)}
-      ${limit && limit <= top ? html`<i class="grid cap" style="bottom:${limit / top * 100}%"><span>每天上限 ${wan(limit)}</span></i>` : ''}
-      <div class="days" role="radiogroup" aria-label="选一天，看那天用了多少">${days.map((x, i) => html`<label class="day" data-key="${x.day}" data-at="${i}"${attr('data-on', i === at)}>
-        <input type="radio" name="day" value="${i}" data-change="day"${attr('checked', i === (app.ui.day ?? last))} aria-label="${name(x, i)}，${x.tokens ? words(x.tokens) : '没有用'}">
+      ${limit && limit <= top ? html`<i class="grid cap" style="bottom:${limit / top * 100}%"><span>每日上限 ${wan(limit)}</span></i>` : ''}
+      <div class="days" role="radiogroup" aria-label="选择日期以查看用量">${days.map((x, i) => html`<label class="day" data-key="${x.day}" data-at="${i}"${attr('data-on', i === at)}>
+        <input type="radio" name="day" value="${i}" data-change="day"${attr('checked', i === (app.ui.day ?? last))} aria-label="${name(x, i)}，${x.tokens ? words(x.tokens) : '无用量'}">
         <span class="stack">${PARTS.map(([id]) => x[id] ? html`<i class="${id}" style="height:${x[id] / top * 100}%"></i>` : '')}</span>
         <em class="num${i === last ? ' now' : ''}">${i === last ? '今天' : clock(dayOf(x), app.zone, {day: 'numeric'}).replace(/\D/g, '')}</em></label>`)}</div>
     </div>
-    <div class="vh"><table><caption>最近 ${days.length} 天每天用了多少</caption><thead><tr><th>哪天</th><th>次数</th><th>一共</th>${PARTS.map(([, label]) => html`<th>${label}</th>`)}</tr></thead>
+    <div class="vh"><table><caption>最近 ${days.length} 天的每日用量</caption><thead><tr><th>日期</th><th>次数</th><th>合计</th>${PARTS.map(([, label]) => html`<th>${label}</th>`)}</tr></thead>
       <tbody>${days.map((x, i) => html`<tr><th>${name(x, i)}</th><td>${num(x.calls)}</td><td>${num(x.tokens)}</td>${PARTS.map(([id]) => html`<td>${num(x[id])}${share(x[id], x.tokens)}</td>`)}</tr>`)}</tbody></table></div>`;
 }
 
@@ -59,7 +59,7 @@ function study(app) {
   const b = app.ws?.budget;
   if (!b?.limit) return '';
   const left = Math.max(0, b.limit - b.used), used = Math.min(100, Math.round(b.used / b.limit * 100));
-  return group('', link('skills', '学新本事和写日记', left ? `用了 ${used}%` : '用完了', {sub: left ? '另有一份额度，不占聊天的。' : `今天先停下，${back(app)} 接着来。`}), {key: 'study'});
+  return group('', link('skills', '学习与日记', left ? `已用 ${used}%` : '已用完', {sub: left ? '使用独立额度，不影响聊天。' : `今日已暂停，${back(app)} 恢复。`}), {key: 'study'});
 }
 
 function details(app) {
@@ -78,8 +78,8 @@ async function load(app) {
 /** Going to zero, or below what is already used, silences her at once: say so first. */
 async function limit(app, name, el) {
   const value = Number(el.value), u = app.S.usage, calls = name === 'daily', used = calls ? u.calls : u.charged_tokens, show = n => calls ? `${num(n)} 次` : words(n);
-  if (value <= used && !await app.confirm(value ? {title: '她会马上停下来', text: `今天已经用了 ${show(used)}，改成 ${show(value)}就等于用完了，她要到${back(app)} 才会再说话。`, yes: '改成这个', bad: true}
-    : {title: '让她停止说话？', text: '设成 0 以后，群里和私聊她都不说话，直到你调回来。', yes: '设成 0', bad: true})) return app.draw();
+  if (value <= used && !await app.confirm(value ? {title: '要更改上限吗？', text: `今日已用 ${show(used)}，超过新的上限 ${show(value)}。更改后将立即停止回复，直到${back(app)}。`, yes: '更改', bad: true}
+    : {title: '要停止所有回复吗？', text: '上限设为 0 后，群聊和私聊均不回复，直到提高上限。', yes: '设为 0', bad: true})) return app.draw();
   if (await app.save('settings.' + name, value)) app.refresh();
 }
 
@@ -90,10 +90,10 @@ export default {
   tick: (app, beat) => { if (beat % 14 === 0) load(app); },
   view: app => ({body: html`<div class="page usage">
       ${today(app)}
-      ${group('最近两周', history(app), {cls: 'chart', key: 'history', note: app.history?.days?.some(d => d.tokens) && `一天从 ${clock(resets(app), app.zone)} 算到第二天 ${clock(resets(app), app.zone)}。字数是估算的。日记和印象用的是「学东西」的额度，不算在每天上限里。`})}
-      ${group('每天的上限', html`${pick(app, 'settings.daily', '一天最多想几次', TIMES, app.S.settings.daily, 'daily', {sub: '每看一次群、每回一句，都要想一到几次。', unusual: n => `${num(n)} 次`})}
-        ${pick(app, 'settings.tokens', '一天最多读写多少', AMOUNTS, app.S.settings.tokens, 'tokens', {sub: '聊天记录越长，每次读得越多。', unusual: words})}`,
-        {note: '群聊、私聊和认表情共用。哪一项先到，都算用完。'})}
+      ${group('最近两周', history(app), {cls: 'chart', key: 'history', note: app.history?.days?.some(d => d.tokens) && `每日用量在 ${clock(resets(app), app.zone)} 重置。字数为估算值。日记和印象使用“学习与日记”额度，不计入每日上限。`})}
+      ${group('每日上限', html`${pick(app, 'settings.daily', '模型调用次数', TIMES, app.S.settings.daily, 'daily', {sub: '每次阅读群聊或回复会调用一次或多次。', unusual: n => `${num(n)} 次`})}
+        ${pick(app, 'settings.tokens', '处理字数', AMOUNTS, app.S.settings.tokens, 'tokens', {sub: '聊天记录越长，每次处理的字数越多。', unusual: words})}`,
+        {note: '由群聊、私聊和表情识别共用。任意一项达到上限后即停止。'})}
       ${study(app)}
       ${details(app)}
     </div>`}),

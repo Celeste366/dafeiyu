@@ -3,8 +3,8 @@ import {html, attr, num} from './ui-dom.mjs';
 import {row, said} from './ui-kit.mjs';
 
 const BUSY = '模型正在使用', STALE = '设置已被更新';
-const PLAIN = {[STALE]: '设置刚在别处改过，已经重新读取，请再按一次。', '请先填写所选 API 的密钥': '先填好密钥，再换过来。',
-  '配置密钥失效': '这个连接的密钥失效了，点「设置」重新填一次。', '请检查供应商、密钥格式和模型名': '密钥或型号的格式不对，请核对后再试。', '请先检查接入': '她还没接上 QQ，接好后才能改。'};
+const PLAIN = {[STALE]: '设置已在其他位置更改，现已重新载入。请重试。', '请先填写所选 API 的密钥': '请先添加密钥，然后再切换。',
+  '配置密钥失效': '密钥已失效。请选择“设置”并重新输入。', '请检查供应商、密钥格式和模型名': '密钥或模型名称的格式不正确，请核对后重试。', '请先检查接入': '未连接 QQ。请连接后再更改。'};
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 /** Pop-up that runs actions[action]. A current value that is not in the list is shown too. options: [[value, label], …] */
@@ -21,7 +21,7 @@ export const flip = (app, key, label, on, action, {sub, disabled} = {}) => row(l
   {sub, key, tag: 'label', cls: disabled ? 'off' : ''});
 
 /** Only words written for a person reach the page. Anything a provider sent back stays out. */
-export function safe(message, fallback = '没有保存成功，请再试一次。') {
+export function safe(message, fallback = '无法保存。请重试。') {
   const text = String(message || '');
   const known = Object.keys(PLAIN).find(x => text.includes(x));
   if (known) return PLAIN[known];
@@ -41,10 +41,10 @@ export async function patient(app, key, work, {secret = '', again = true} = {}) 
         if (!again) throw Error(PLAIN[STALE]);
       } else if (text.includes(BUSY) && waited < 20) {
         waited++;
-        app.notes.set(key, {busy: true, wait: '等她说完这句就保存'});
+        app.notes.set(key, {busy: true, wait: '将在当前回复完成后保存'});
         app.draw();
         await sleep(1000);
-      } else throw Error(safe(secret && text.includes(secret) ? '' : text, '没有保存成功，请检查地址、型号和密钥。'));
+      } else throw Error(safe(secret && text.includes(secret) ? '' : text, '无法保存。请检查地址、模型和密钥。'));
     }
   }
 }

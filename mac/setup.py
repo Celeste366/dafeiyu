@@ -85,7 +85,7 @@ def collect(*, compose=False):
         found = _groups(value)
         bridge.validate(DEFAULT_URL, '', bot, found[0])
         return found
-    display = _ask('她怎么称呼你（默认机主）：', called, '称呼要在 12 个字以内，不能带括号、引号，也不能用「管理员」这类身份词。')
+    display = _ask('她怎么称呼你（默认机主）：', called, '称呼不能超过 12 个字，且不能包含括号、引号或“管理员”等身份词。')
     pronoun = _ask('提到你时用哪个字（她、他、TA，默认 TA）：', referred, '请填她、他或 TA。')
     rooms, aliases = _ask('她要去的群号。群号后可以加空格和昵称，多个群用逗号分隔：', groups, '没看懂。例子：123456 朋友群，234567')
     default = 'ws://127.0.0.1:18767/' if compose else DEFAULT_URL
@@ -237,7 +237,7 @@ def save(root, files):
                 # Keep unrelated settings and profile slots. Never opt into a paid fallback.
                 options = controls.load(home)
                 if options['route'] != 'subscription':
-                    options = {k: v for k, v in options.items() if k not in controls.SIDE}
+                    options = {k: v for k, v in options.items() if k not in controls.APART}
                     options['route'] = 'subscription'
                     files = {'controls.json': json.dumps(options, ensure_ascii=False).encode(), **files}
             _publish(home, files, previous)

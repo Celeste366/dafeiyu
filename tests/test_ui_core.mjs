@@ -176,7 +176,7 @@ function store(reply = () => ({}), state = {}) {
   const calls = [], naps = [];
   const app = createApp({now: () => NOW * 1000, sleep: async ms => { naps.push(ms); },
     api: async (route, body) => { calls.push([route, structuredClone(body)]); return reply(route, body, calls.length); }});
-  app.S = {now: NOW, controlVersion: 1, rooms: [], settings: {timezone: ZONE, join: 12, share: false, moderation: {perHour: 4, perPerson: 2}}, controls: {mate: true, stickers: 'normal'}, ...state};
+  app.S = {now: NOW, controlVersion: 1, rooms: [], settings: {timezone: ZONE, join: 12, share: false, moderation: {perHour: 4, perPerson: 2}}, controls: {review: true, stickers: 'normal'}, ...state};
   app.room = '100';
   return {app, calls, naps};
 }
@@ -198,13 +198,13 @@ await check('one change sends one key and says so', async () => {
   assert.equal(await app.save('settings.join', 28), true);
   await app.save('settings.moderation.perHour', 5);
   await app.save('controls.stickers', 'quiet');
-  await app.save('controls.mate', false);
+  await app.save('controls.review', false);
   assert.deepEqual(calls, [
     ['settings', {room: '100', patch: {join: 28}}], ['settings', {room: '100', patch: {moderation: {perHour: 5}}}],
-    ['controls', {room: '100', version: 1, controls: {stickers: 'quiet'}}], ['controls', {room: '100', version: 8, controls: {mate: false}}],
+    ['controls', {room: '100', version: 1, controls: {stickers: 'quiet'}}], ['controls', {room: '100', version: 8, controls: {review: false}}],
   ]);
   assert.deepEqual(app.S.settings.moderation, {perHour: 5, perPerson: 2});
-  assert.equal(app.mate, false);
+  assert.equal(app.S.controls.review, false);
   assert.equal(app.zone, ZONE);
   assert.equal(app.saving, 0);
   assert(timers.length >= 4);
@@ -263,7 +263,7 @@ await check('busy: wait for her to finish, then give up honestly', async () => {
   assert.equal(await app.save('settings.join', 28), true);
   assert.deepEqual(soon.naps, [1000, 1000, 1000]);
   assert.equal(soon.calls.length, 4);
-  assert.equal(seen, '等她说完这句就保存');
+  assert.equal(seen, '将在当前回复完成后保存');
   assert.equal(app.S.settings.join, 28);
   const never = store(() => { throw new ApiError(BUSY, 409); });
   assert.equal(await never.app.save('settings.join', 28), false);
@@ -300,8 +300,8 @@ await check('one action at a time, with its result beside it', async () => {
   assert.deepEqual(await first, {ok: 1});
   assert.equal(app.note('pause').done, '好了');
   assert.equal(await app.run('pause', async () => {}), true);
-  assert.equal(await app.run('pause', async () => { throw Error('没成功'); }), undefined);
-  assert.deepEqual(app.note('pause'), {error: '没成功'});
+  assert.equal(await app.run('pause', async () => { throw Error('失败'); }), undefined);
+  assert.deepEqual(app.note('pause'), {error: '失败'});
   assert.equal(await app.run('pause', async () => 5), 5, 'it can be tried again');
 });
 
@@ -351,9 +351,9 @@ await check('reading the state: shared, never old, never over an unsaved change'
   app.S.settings.join = 28;
 
   const down = app.refresh();
-  await held.shift().fail(new ApiError('没连上工作台，她可能正在重启。'));
+  await held.shift().fail(new ApiError('无法连接工作台，可能正在重新启动。'));
   await down;
-  assert.equal(app.error, '没连上工作台，她可能正在重启。');
+  assert.equal(app.error, '无法连接工作台，可能正在重新启动。');
   assert.equal(app.S.settings.join, 28, 'the last state stays on screen');
   const gone = app.refresh();
   await held.shift().fail(new ApiError('这个群不可用', 409));
@@ -372,11 +372,11 @@ await check('the open group takes its name and picture from the list of groups',
 
 await check('skills keep the last answer when a read fails', async () => {
   let fail = false;
-  const {app, calls} = store(() => { if (fail) throw Error('没读到'); return {jobs: []}; });
+  const {app, calls} = store(() => { if (fail) throw Error('无法载入'); return {jobs: []}; });
   await app.workshop();
   fail = true;
   await app.workshop('job-1');
-  assert.deepEqual([app.ws, app.wsError], [{jobs: []}, '没读到']);
+  assert.deepEqual([app.ws, app.wsError], [{jobs: []}, '无法载入']);
   assert.deepEqual(calls, [['ws-state', {}], ['ws-state', {open: 'job-1'}]]);
 });
 
@@ -406,7 +406,7 @@ await check('requests carry the token, stay on this machine and fail in Chinese'
     }
     const refusal = async (status, body) => { answer = respond(status, body); try { await api('mode'); } catch (e) { assert(e instanceof ApiError); return e; } throw Error('should have failed'); };
     assert.equal((await refusal(409, {error: '模型正在使用，稍后再保存。'})).message, '模型正在使用，稍后再保存。');
-    assert.equal((await refusal(409, {error: 'budget'})).message, '今天的额度用完了。');
+    assert.equal((await refusal(409, {error: 'budget'})).message, '今日额度已用完。');
     assert.equal((await refusal(409, {error: 'budget'})).status, 409);
     for (const [status, body] of [[500, {error: 'Traceback: sqlite3.OperationalError /Users/x'}], [502, undefined], [400, {error: 'KeyError'}], [400, {}], [200, undefined], [404, {error: {code: 1}}]]) {
       const {message} = await refusal(status, body);
@@ -414,20 +414,20 @@ await check('requests carry the token, stay on this machine and fail in Chinese'
     }
     const breaks = name => async () => { throw Object.assign(Error('raw ' + name), {name}); };
     answer = breaks('TimeoutError');
-    await assert.rejects(api('state'), {message: '等了太久没有回应，请再试一次。'});
+    await assert.rejects(api('state'), {message: '请求超时。请重试。'});
     answer = breaks('TypeError');
-    await assert.rejects(api('state'), {message: '没连上工作台，她可能正在重启。'});
+    await assert.rejects(api('state'), {message: '无法连接工作台，可能正在重新启动。'});
     // In Safari a request that ran out of time fails with an AbortError.
     const alive = realTimeout(() => {}, 5000);
     answer = () => new Promise((_, no) => sent.at(-1)[1].signal.addEventListener('abort', () => no(Object.assign(Error('raw'), {name: 'AbortError'}))));
-    await assert.rejects(api('state', {}, {timeout: 5}), {message: '等了太久没有回应，请再试一次。'});
+    await assert.rejects(api('state', {}, {timeout: 5}), {message: '请求超时。请重试。'});
     // Drawing the pairing code may take the Mac 20 seconds. The page has to wait longer than that.
     const wait = AbortSignal.timeout, limits = [];
     AbortSignal.timeout = ms => { limits.push(ms); return wait.call(AbortSignal, 1); };
     try { await assert.rejects(api('phone-pair')); } finally { AbortSignal.timeout = wait; }
     assert(limits[0] > 20000, `gave up after ${limits[0]} ms`);
     clearTimeout(alive);
-    assert.equal(words('timeout', 409), '模型没有及时回应，请再试一次。');
+    assert.equal(words('timeout', 409), '模型响应超时。请重试。');
 
     const memory = new Map();
     let reloads = 0;
@@ -508,9 +508,9 @@ const calm = (more = {}) => ({now: NOW, connected: true, paused: false, wiring: 
   usage: {calls: 5, daily_calls: 600, charged_tokens: 10, daily_tokens: 1000, quiet: false, resets_at: NOW + 3600}, modelLink: {available: true, selected: 'ready'}, ...more});
 
 await check('the worst problem is said first and the others are not hidden', () => {
-  assert.deepEqual(status(calm()), {tone: 'ok', mood: 'awake', head: '正在闲聊', line: '今天看了 1,507 条消息，说了 3 句。', short: '正在闲聊', also: []});
+  assert.deepEqual(status(calm()), {tone: 'ok', mood: 'awake', head: '正在闲聊', line: '今天阅读了 1,507 条消息，发言 3 次。', short: '正在闲聊', also: []});
   const worst = {paused: true, connected: false, connection: 'reconnecting', modelLink: {available: false}, usage: {...calm().usage, calls: 600}, schedulePhase: 'sleep'};
-  const heads = ['已暂停发言', 'QQ 断开了', '模型没连上', '今天的额度用完了'];
+  const heads = ['已暂停发言', 'QQ 连接已断开', '模型未连接', '今日额度已用完'];
   assert.deepEqual([status(calm(worst)).head, ...status(calm(worst)).also], heads);
   const order = ['paused', 'connected', 'modelLink', 'usage'];
   order.forEach((key, i) => {
@@ -519,20 +519,20 @@ await check('the worst problem is said first and the others are not hidden', () 
     assert.equal(status(calm(left)).mood, i ? 'asleep' : 'paused');
   });
   assert.equal(status(calm(worst)).tone, 'warn');
-  assert.equal(status(calm({connected: false, connection: 'identity_mismatch'})).line, '登录的不是她的 QQ 号。');
-  assert.equal(status(calm({connected: false, wiring: 'missing'})).head, '还没接上 QQ');
-  assert.equal(status(calm({modelLink: {available: true, selected: 'blocked'}})).head, '模型还没授权');
-  assert.deepEqual(status(calm({rooms: [{room: '1', error: 'x'}]})).head, '有个群的消息没处理好');
-  assert.equal(status(calm({alarm: ['album', 'constructor']})).head, '表情库没有启动');
+  assert.equal(status(calm({connected: false, connection: 'identity_mismatch'})).line, '当前登录的 QQ 号与设置不符。');
+  assert.equal(status(calm({connected: false, wiring: 'missing'})).head, '未连接 QQ');
+  assert.equal(status(calm({modelLink: {available: true, selected: 'blocked'}})).head, '模型未授权');
+  assert.deepEqual(status(calm({rooms: [{room: '1', error: 'x'}]})).head, '部分群消息处理失败');
+  assert.equal(status(calm({alarm: ['album', 'constructor']})).head, '表情库未启动');
 });
 
 await check('quota, sleep and quiet groups', () => {
   const usage = more => status(calm({usage: {...calm().usage, ...more}}));
-  for (const over of [{calls: 600}, {charged_tokens: 1000}, {calls: 700, quiet: true}]) assert.equal(usage(over).head, '今天的额度用完了');
+  for (const over of [{calls: 600}, {charged_tokens: 1000}, {calls: 700, quiet: true}]) assert.equal(usage(over).head, '今日额度已用完');
   has(usage({calls: 600}).line, '07:13');
-  assert.equal(usage({quiet: true}).head, '今天的额度快用完了');
+  assert.equal(usage({quiet: true}).head, '今日额度即将用完');
   assert.equal(usage({quiet: true}).tone, 'warn');
-  assert.equal(usage({daily_calls: 0}).head, '每日额度设成了 0');
+  assert.equal(usage({daily_calls: 0}).head, '每日额度为 0');
   assert.equal(status(calm({usage: undefined})).tone, 'ok');
   const night = status(calm({schedulePhase: 'sleep', now: Date.UTC(2023, 10, 14, 18) / 1000}));
   assert.deepEqual([night.head, night.mood, night.tone], ['她睡着了', 'asleep', 'ok']);
@@ -541,11 +541,11 @@ await check('quota, sleep and quiet groups', () => {
   assert.equal(wakesAt({settings: {}}), '');
   assert.equal(wakesAt(calm({settings: {timezone: ZONE, schedule: [['00:00', 'sleep']]}})), '');
   const none = status(calm({enabled: 0}));
-  assert.deepEqual([none.head, none.tone], ['每个群都暂停了', 'warn']);
+  assert.deepEqual([none.head, none.tone], ['所有群聊均已暂停', 'warn']);
   assert.equal(status(calm({enabled: 0, paused: true})).head, '已暂停发言');
-  assert.equal(status(calm({rooms: []})).head, '还没有群');
+  assert.equal(status(calm({rooms: []})).head, '暂无群聊');
   assert.deepEqual([phaseText({schedulePhase: 'sleep'}), phaseText({schedulePhase: 'wake'}), phaseText({})], ['睡着了', '刚醒', '醒着']);
-  assert.deepEqual([why('transport'), why('对方撤回了'), why('raw_code_9'), why()], ['没连上 QQ', '对方撤回了', '没有记录到原因', '没有记录到原因']);
+  assert.deepEqual([why('transport'), why('对方撤回了'), why('raw_code_9'), why()], ['未连接 QQ', '对方撤回了', '未记录原因', '未记录原因']);
 });
 
 await check('she looks the way she is', () => {
@@ -586,7 +586,7 @@ const asking = (...requests) => ({forge: {qq: {requests}}});
 await check('a permission is answered with its own id, and widened only when asked', async () => {
   const {app, calls, press} = deciding(asking(request));
   const [item] = todos(app), card = String(todoList(app));
-  has(card, '更新&lt;示例&gt;', '示例群', '会更改&lt;群名&gt;', '本群', '名字&lt;script&gt;', '别人看得到', 'data-change="todo-wide"', '一直允许', '不行');
+  has(card, '更新&lt;示例&gt;', '示例群', '会更改&lt;群名&gt;', '本群', '名字&lt;script&gt;', '其他人可以看到', 'data-change="todo-wide"', '始终允许', '拒绝');
   lacks(card, request.id, '<script>', ' disabled');
   await press(item.key, true);
   await press(item.key, true); // The next read may still show it. One answer is enough.
@@ -597,8 +597,8 @@ await check('a permission is answered with its own id, and widened only when ask
   }
   assert.deepEqual(calls, [['forge-qq-confirm', {room: '100', id: request.id, allow: true}], ['forge-qq-confirm', {room: '100', id: request.id, allow: true, scope: 'all'}], ['forge-qq-confirm', {room: '100', id: request.id, allow: false}]]);
   const everywhere = String(todoList(deciding(asking({...request, write: false, scope_id: 'all', params: {}})).app));
-  has(everywhere, '每个群和私聊', '只读取信息');
-  lacks(everywhere, 'todo-wide', '别人看得到');
+  has(everywhere, '所有群聊和私聊', '仅读取信息');
+  lacks(everywhere, 'todo-wide', '其他人可以看到');
   assert.equal(todos(deciding(asking({...request, until: NOW})).app).length, 0, 'an expired request is gone');
   assert.equal(todos(deciding().app).length, 0);
 });
@@ -637,7 +637,7 @@ await check('an answer reaches only the request that was on screen', async () =>
       const {app, calls, press} = deciding(asking(next));
       await press(key(request), allow);
       assert.equal(calls.length, 0);
-      assert.match(app.note(key(request)).error, /刚刚变了/);
+      assert.match(app.note(key(request)).error, /已更改/);
     }
   }
   const {held, reply} = gate(), {app, calls, press} = deciding(asking(request), null, reply);
@@ -653,7 +653,7 @@ await check('new abilities: exact version, scope and one group at a time', async
   const {app, calls, press} = deciding({forge: pending([adapter, driver, protocol])});
   const list = todos(app), card = String(todoList(app));
   assert.equal(list.length, 3);
-  has(card, '&lt;风险&gt;', '示例乙', '10 分钟内有效', '会换掉现在的版本', '允许用一次');
+  has(card, '&lt;风险&gt;', '示例乙', '10 分钟内有效', '将替换当前版本', '允许一次');
   lacks(card, 'fixture-', '<风险>');
   assert.deepEqual(list.map(t => Boolean(t.no)), [false, false, true]);
   await press(list[0].key, true);
@@ -661,7 +661,7 @@ await check('new abilities: exact version, scope and one group at a time', async
   assert.deepEqual(calls.splice(0).map(c => c[1]), [{room: '100', action: 'read', enabled: true, receipt: 'fixture-proof'}, {room: '100', action: 'read', enabled: true, receipt: 'fixture-proof', parent: 'b'}]);
   await press(list[2].key, true, {target: -1});
   assert.equal(calls.length, 0);
-  assert.match(app.note(list[2].key).error, /先选一个群/);
+  assert.match(app.note(list[2].key).error, /请选择群聊/);
   await press(list[2].key, true, {target: 1});
   const other = deciding({forge: pending([adapter, driver, protocol])});
   other.app.confirm = async () => false;
@@ -692,10 +692,10 @@ await check('new abilities: exact version, scope and one group at a time', async
 
 await check('updates to herself and repairs she gave up on', async () => {
   const patchOf = more => ({id: 'patch-1', reason: '调整<日期>', at: NOW - 60, files: [{path: 'web/app.js', added: 1, removed: 2, protected: true}], ...more});
-  const ws = {updates: {available: true, pending: [patchOf()], patches: [{id: 'patch-1', state: 'waiting_owner'}, {id: 'patch-2', state: 'ready', reason: '修好了'}, {id: 'patch-3', state: 'ready', busy: true}]},
+  const ws = {updates: {available: true, pending: [patchOf()], patches: [{id: 'patch-1', state: 'waiting_owner'}, {id: 'patch-2', state: 'ready', reason: '已修复'}, {id: 'patch-3', state: 'ready', busy: true}]},
     needs_human: [{signature: 'sig-1', tool: '日历<导入>', needs_human: '请核对日期。', attempts: 3, updated_at: NOW - 60}, {tool: '没有编号'}]};
   const {app, calls, press} = deciding({}, ws, () => ({})), list = todos(app), card = String(todoList(app));
-  assert.deepEqual(list.map(t => t.yes), ['同意，先跑测试', '安装', '再试一次']);
+  assert.deepEqual(list.map(t => t.yes), ['批准并测试', '安装', '重试']);
   has(card, '调整&lt;日期&gt;', '日历&lt;导入&gt;', '受保护的文件');
   for (const [i, allow] of [[0, true], [0, false], [1, true], [2, true], [2, false]]) await press(list[i].key, allow);
   assert.deepEqual(calls.map(([r, {room, ...body}]) => [r, body]), [['ws-update-approve', {patch_id: 'patch-1', allow: true}], ['ws-update-approve', {patch_id: 'patch-1', allow: false}], ['ws-update-deploy', {patch_id: 'patch-2'}],
@@ -710,7 +710,7 @@ await check('messages that did not go out', async () => {
   const items = (...recent) => todos(deciding({recent}).app);
   const {app, calls, press} = deciding({recent: [failed, {...failed, ts: NOW - 200}]}), list = todos(app);
   assert.equal(list.length, 1, 'one line per group');
-  has(todoList(app), '有一句话没发出去', '示例群', '没连上 QQ', '知道了');
+  has(todoList(app), '一条消息发送失败', '示例群', '未连接 QQ', '好');
   assert.equal(list[0].no, '');
   await press(list[0].key, true);
   assert.deepEqual(calls, [['failures-seen', {room: '100'}]]);
@@ -757,7 +757,7 @@ await check('a phone never sends a key, and goes back to pairing once it was rem
   try {
     const phone = transport('t', {phone: true}), mac = transport('t');
     for (const [route, body] of [['authorize'], ['api-profile', {op: 'save'}], ['profile-models', {id: 'x'}], ['profile-test', {id: 'x'}], ['controls', {controls: {}, credentials: {openai: 'made-up-key'}}]]) {
-      await assert.rejects(phone(route, body), {message: '这一步要在 Mac 上操作', status: 403});
+      await assert.rejects(phone(route, body), {message: '请在 Mac 上完成此操作', status: 403});
       assert.equal(sent, 0, route + ' left the phone');
       await mac(route, body);
       assert.equal(sent, 1);
@@ -777,7 +777,7 @@ await check('the code is drawn dark on white with room around it', async () => {
   has(svg, 'viewBox="0 0 11 11"', '<path fill="#fff" d="M0 0h11v11H0z"/>', '<path d="M4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h3v1h-3z"/>');
   assert.deepEqual([300, 65.2, 59.4, 0.2, -3].map(remaining), ['5 分 00 秒', '1 分 06 秒', '1 分 00 秒', '1 秒', '0 秒']);
 });
-await check('和谁聊: groups wait for 保存, people change at once', async () => {
+await check('聊天对象: groups wait for 保存, people change at once', async () => {
   const {default: page, changes} = await import(new URL('../web/ui-chats.mjs', import.meta.url));
   const answers = {groups: {max: 3, groups: [{id: '1', name: '甲<群>', members: 9, on: true}, {id: '2', name: '乙群', members: 0, on: true, gone: true}, {id: '3', name: '丙群', members: 5, on: false}]},
     friends: {others: true, partial: false, friends: [{id: 'a', name: '我', on: true, owner: true, tail: '0001'}, {id: 'b', name: '<b>坏</b>', nick: '原名', on: true, tail: '1234'}, {id: 'c', name: '丁', on: false, tail: '5678'}]}};
@@ -793,7 +793,7 @@ await check('和谁聊: groups wait for 保存, people change at once', async ()
   const body = () => String(page.view(app).body), tools = () => String(page.view(app).tools);
   app.ui = {}; app.confirm = async () => true;
   await page.enter(app);
-  has(body(), '在 2 个群里聊', '甲&lt;群&gt;', '她已经不在这个群了');
+  has(body(), '已选择 2 个群聊', '甲&lt;群&gt;', '已退出该群');
   assert.equal(tools(), '', 'nothing to save yet');
   const flip = (name, arg, checked) => page.actions[name](app, {checked, dataset: {arg}});
   flip('chats-group', '3', true); flip('chats-group', '2', false);
@@ -811,20 +811,20 @@ await check('和谁聊: groups wait for 保存, people change at once', async ()
   const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => ms > 40000 ? 0 : later(f, ms);
   try { await page.actions['chats-save'](app); } finally { globalThis.setTimeout = later; }
   assert.deepEqual(sent.at(-1), ['chat-groups', {chosen: ['1', '3']}]);
-  has(body(), '正在重启'); assert.equal(tools(), '');
+  has(body(), '正在重新启动'); assert.equal(tools(), '');
   // The last group cannot go.
   app.ui = {}; await page.enter(app); flip('chats-group', '1', false); flip('chats-group', '2', false);
   const before = sent.length;
   await page.actions['chats-save'](app);
-  has(tools(), '至少留一个群'); assert.equal(sent.length, before);
+  has(tools(), '至少选择一个群聊'); assert.equal(sent.length, before);
 
   app.ui = {}; await page.actions['chats-kind'](app, {value: 'friends'});
-  has(body(), '这是你自己', '&lt;b&gt;坏&lt;/b&gt;', '原名，尾号 1234');
+  has(body(), '主人', '&lt;b&gt;坏&lt;/b&gt;', '原名，尾号 1234');
   await flip('chats-friend', 'b', false);
   assert.deepEqual(sent.at(-1), ['chat-friend', {id: 'b', on: false}]);
   assert.deepEqual(app.ui.friends.friends.map(f => [f.id, f.on]), [['a', true], ['b', false], ['c', false]], 'nobody jumps');
   await flip('chats-others', undefined, false);
-  has(body(), '只回下面打开的人');
+  has(body(), '仅回复下方已打开的人');
   // While one is being saved it shows the new state and keeps the keyboard; a second press waits.
   const slow = flip('chats-friend', 'c', true), row = () => body().split('data-arg="c"')[1].split('>')[0], asked = sent.length;
   has(row(), 'checked'); assert(!row().includes('disabled'));
@@ -832,12 +832,12 @@ await check('和谁聊: groups wait for 保存, people change at once', async ()
   await slow;
   assert(asked <= sent.length); assert.deepEqual(sent.at(-1), ['chat-friend', {id: 'c', on: true}]);
   answers.friends.accepting = false; await page.actions['chats-again'](app);
-  has(body(), '私聊总开关关着');
+  has(body(), '私聊回复已关闭');
   // A search that is still on keeps its field, however short the list became.
-  page.actions['chats-find'](app, {value: '没有这个人'});
-  has(body(), 'chats-find', '没有找到这个名字');
+  page.actions['chats-find'](app, {value: '没有联系人详情'});
+  has(body(), 'chats-find', '没有结果');
   app.ui = {}; app.route = {rest: 'friends'}; await page.enter(app);
-  has(body(), '这是你自己'); app.route = {rest: ''};
+  has(body(), '主人'); app.route = {rest: ''};
   // A group that left the list leaves the choice too.
   app.ui = {}; await page.enter(app); flip('chats-group', '3', true);
   assert(page.unsaved(app));
@@ -846,31 +846,31 @@ await check('和谁聊: groups wait for 保存, people change at once', async ()
   // An older answer never replaces a newer one.
   app.ui = {}; const first = page.enter(app); answers.groups.groups = all.slice(0, 1); await page.enter(app); await first;
   assert.equal(app.ui.groups.groups.length, 1); answers.groups.groups = all;
-  broken = 'QQ 没连上，读不到名单';
+  broken = '未连接 QQ，无法载入列表';
   app.ui = {}; await page.enter(app);
-  has(body(), '名单没读到', broken, '再试一次');
+  has(body(), '无法载入列表', broken, '重试');
 });
 await check('手机: every state has its own words, and a phone sees only itself', async () => {
   const {default: page} = await import(new URL('../web/ui-phone.mjs', import.meta.url));
   const show = (phone, more = {}) => { const {app} = store(undefined, calm()); app.ui = {phone, ...more}; return String(page.view(app).body); };
   const base = {viewer: 'mac', on: true, state: 'open', address: 'http://192.168.0.2:18768', limit: 10, phones: [], pairing: null};
   const one = {id: 'a1', name: '安卓<手机>', added: NOW - 86400, seen: NOW - 60, stale: false};
-  has(show({...base, on: false, state: 'off', address: ''}), '手机访问关着');
+  has(show({...base, on: false, state: 'off', address: ''}), '手机访问已关闭');
   assert(!show({...base, on: false, state: 'off'}).includes('phone-pair'), 'no code while it is off');
-  has(show(base), '等手机来连', '显示配对码');
-  has(show({...base, phones: [one, {...one, id: 'a2', stale: true}]}), '1 台手机可以用', 'http://192.168.0.2:18768', '安卓&lt;手机&gt;', '要重新扫码', 'data-arg="a2"');
-  has(show({...base, state: 'away', address: ''}), '换了 WiFi', '在这个 WiFi 打开');
-  has(show({...base, state: 'offline', address: ''}), '没连上 WiFi');
-  has(show({...base, state: 'busy', address: ''}), '暂时没能打开');
+  has(show(base), '等待手机配对', '显示配对码');
+  has(show({...base, phones: [one, {...one, id: 'a2', stale: true}]}), '1 台手机已配对', 'http://192.168.0.2:18768', '安卓&lt;手机&gt;', '要重新扫码', 'data-arg="a2"');
+  has(show({...base, state: 'away', address: ''}), 'Wi-Fi 已更改', '在此 Wi-Fi 下打开');
+  has(show({...base, state: 'offline', address: ''}), '未连接 Wi-Fi');
+  has(show({...base, state: 'busy', address: ''}), '暂时无法打开');
   const pairing = {expires: Date.now() / 1000 + 200, url: 'http://192.168.0.2:18768/pair#long-secret', code: '204816', codeDead: false, qr: ['10', '01']};
   const open = show({...base, pairing});
   has(open, 'class="qr"', '204 816', 'http://192.168.0.2:18768');
   assert(!open.includes('long-secret'), 'the secret is only in the picture');
   assert(!show({...base, pairing: {...pairing, codeDead: true}}).includes('204 816'));
-  has(show({...base, pairing: {...pairing, qr: []}}), '204 816', '输入下面的配对码');
-  has(show({...base, pairing: {...pairing, expires: Date.now() / 1000 - 1}}), '这个码过期了', '换一个码');
+  has(show({...base, pairing: {...pairing, qr: []}}), '204 816', '输入以下配对码');
+  has(show({...base, pairing: {...pairing, expires: Date.now() / 1000 - 1}}), '配对码已过期', '更新配对码');
   const here = show({viewer: 'phone', name: 'iPhone', added: NOW - 7200, address: base.address});
-  has(here, '这台手机连着', '断开');
+  has(here, '此手机已连接', '断开');
   assert(!/phone-remove|phone-pair|phone-on/.test(here));
 
   // What is said about a phone goes when the phone goes, whoever removed it.
@@ -903,7 +903,7 @@ await check('手机: every state has its own words, and a phone sees only itself
 await check('on a phone, keys and her own code are left to the Mac', async () => {
   const {default: model} = await import(new URL('../web/ui-model.mjs', import.meta.url));
   const {works} = await import(new URL('../web/ui-skill-logic.mjs', import.meta.url)), {work} = await import(new URL('../web/ui-skill-work.mjs', import.meta.url));
-  const ws = {updates: {available: true, pending: [{id: 'patch-1', state: 'waiting_owner', reason: '修好了', files: []}, {id: 'patch-2', state: 'ready', reason: '修好了', files: []}], patches: []}};
+  const ws = {updates: {available: true, pending: [{id: 'patch-1', state: 'waiting_owner', reason: '已修复', files: []}, {id: 'patch-2', state: 'ready', reason: '已修复', files: []}], patches: []}};
   for (const phone of [false, true]) {
     const {app} = store(undefined, calm({modelLink: {available: true, authorized: false, selected: 'blocked'}, providers: {}, apiProfiles: [{id: 'own', name: '自己的', base: 'https://api.example.com/v1', format: 'openai', style: 'chat', model: 'demo', configured: false}]}));
     Object.assign(app, {phone, ws});
@@ -911,14 +911,14 @@ await check('on a phone, keys and her own code are left to the Mac', async () =>
     const text = String(model.view(app).body), cards = todoList(app).join('');
     for (const step of ['authorize', 'official', 'profile', 'profile-test']) assert.equal(text.includes(`data-do="${step}"`), !phone, `${step} ${phone}`);
     assert.equal((cards.match(/data-do="todo-yes"/g) || []).length, phone ? 0 : 2);
-    assert.equal((cards.match(/要在 Mac 上同意/g) || []).length, phone ? 2 : 0);
+    assert.equal((cards.match(/请在 Mac 上批准/g) || []).length, phone ? 2 : 0);
     has(cards, 'data-do="todo-no"');
     let opened = 0;
     Object.assign(app, {open: () => { opened++; }, confirm: async () => false});
     await model.actions.pay(app, {value: 'own'});
     assert.equal(opened, phone ? 0 : 1, 'no key form on a phone');
     for (const state of ['', 'aborted', 'tests_failed']) {
-      app.ws = {jobs: [{id: 'j1', state: 'done', goal: '修一下', updated_at: NOW, created_at: NOW, steps: []}], updates: {available: true, pending: [], patches: [{id: 'p1', job: 'j1', state, reason: '修好了', files: [], at: NOW}]}};
+      app.ws = {jobs: [{id: 'j1', state: 'done', goal: '修一下', updated_at: NOW, created_at: NOW, steps: []}], updates: {available: true, pending: [], patches: [{id: 'p1', job: 'j1', state, reason: '已修复', files: [], at: NOW}]}};
       const {open, past} = works(app), row = [...open, ...past][0];
       app.ui = {work: new Set([row.key])};
       assert.equal(String(work(app, row)).includes('data-do="redo"'), !phone, `${state} ${phone}`);
@@ -978,7 +978,7 @@ await check('every page draws full, busy, empty and failing data', async () => {
   const wrong = [];
   async function draw(page, label, data, broken) {
     const service = createApi(data), {default: view} = await import(new URL(`ui-${page}.mjs`, WEB));
-    const app = createApp({api: (route, body) => broken && route !== 'state' ? Promise.reject(Error('没读出来')) : service(route, body)});
+    const app = createApp({api: (route, body) => broken && route !== 'state' ? Promise.reject(Error('无法载入')) : service(route, body)});
     const section = HER.some(([id]) => id === page) ? 'her/' : SETTINGS.some(([id]) => id === page) ? 'settings/' : '';
     Object.assign(app, {look: '', open() {}, close() {}, go() {}, confirm: async () => false});
     await app.refresh();
