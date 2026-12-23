@@ -1,30 +1,54 @@
 <div align="center">
 
-# <img src="web/ui-icon.png" width="56" alt="大肥鱼"> 大肥鱼
+<img src="docs/images/cover.webp" alt="大肥鱼。会接梗，也会装没看见。专为 QQ 聊天打造的 Harness。">
 
-### 专为 QQ 聊天打造的 Harness
+给你的 QQ 群养个 AI 群友。有人叫就接话，没人叫就潜水。<br>她跑在你自己的 Mac 上，用你的 QQ 小号和模型。
 
-**会接梗，也会装没看见。**
+[**功能**](#她会什么) · [**试玩**](#试玩) · [**对比榜**](#对比榜) · [**安装**](#安装) · [安全](SECURITY.md) · [配置说明](docs/CONFIG.md)
 
-给你的 QQ 群养个 AI 群友。群里一句「再看一集就睡」，谁想听机器人念八条睡眠建议啊？
-
-模型只管想。什么时候开口、记得谁、能动什么、出错怎么退，都归大肥鱼管。
-
-[先试玩](#先看看) · [看她接梗](#她会什么) · [对比榜](#对比榜) · [装起来](#装起来) · [安全](SECURITY.md) · [配置说明](docs/CONFIG.md)
-
-[![版本](https://img.shields.io/github/v/release/Dream-of-July/dafeiyu?label=%E7%89%88%E6%9C%AC&color=0f2a52)](https://github.com/Dream-of-July/dafeiyu/releases/latest)
-![macOS](https://img.shields.io/badge/macOS-Apple_Silicon-1d3566)
-![Python](https://img.shields.io/badge/Python-3.11%2B-2566b4)
-![依赖](https://img.shields.io/badge/Python_依赖-0-2f7fc9)
-![许可](https://img.shields.io/badge/代码-MIT-5aa3da)
-
-<img src="docs/images/home.jpg" alt="大肥鱼在工作台首页的夜色中闲聊">
+[![版本](https://img.shields.io/github/v/release/Dream-of-July/dafeiyu?label=%E7%89%88%E6%9C%AC&color=1f5bd6)](https://github.com/Dream-of-July/dafeiyu/releases/latest)
+![macOS](https://img.shields.io/badge/macOS-Apple_Silicon-1f5bd6)
+![Python](https://img.shields.io/badge/Python-3.11%2B-1f5bd6)
+![依赖](https://img.shields.io/badge/Python_依赖-0-1f5bd6)
+![许可](https://img.shields.io/badge/代码-MIT-1f5bd6)
 
 </div>
 
-<a name="先看看"></a>
+## 她会什么
 
-## 先试玩，挑一句她没回的
+### 该接就接，该潜水就潜水
+
+她先看群聊，再决定要不要开口。话题翻篇了，写好的话也会咽回去。她说的每句话都能点开看依据；标着「已阅读，未发言」的，也能看到为什么没接。
+
+<img src="docs/images/quiet.webp" alt="群聊里，星河和木棉在斗嘴，大肥鱼已阅读但没发言，原因写着“插不进去”。小满点名问她，她接了一句“来啊 我负责把最后一块藏起来”。">
+
+### 有作息，困了真会睡
+
+闲聊、专注、休息、睡觉，各有时段，你来排。睡着了，群里 @ 她也不回，醒来再补；私聊照常。
+
+<img src="docs/images/day.webp" alt="大肥鱼的四种状态：闲聊、专注、休息、睡觉。">
+
+### 写日记，昨天答应的事也记着
+
+每个群一本，分开记，约好的事专门有一栏。日记留 7 天，她说话时会翻最近两天的。
+
+<img src="docs/images/diary.webp" alt="大肥鱼的手写日记，写着做过的事、想法和约定。">
+
+### 缺什么工具，自己写
+
+像读网页、排日程、掷骰子这样的小工具，她能自己写、自己测，通过了才用。她连自己的代码也能改，新版起不来就自动退回上一版。
+
+<img src="docs/images/tools.webp" alt="大肥鱼自制的三个工具：读放映表网页、放映日历、掷骰子。">
+
+### 躺着也能翻她的日记
+
+在工作台「设置 → 手机」里打开，连同一个 Wi-Fi 扫码就能用，还能放到主屏幕。连接没有加密，只在信得过的网络里开。
+
+<img src="docs/images/phone.webp" alt="手机上的群聊、首页和日记。">
+
+<sub>工作台是真的，里面的人、聊天、日记、工具和数字都是演示数据。</sub>
+
+## 试玩
 
 Mac 上有 Git 和 Python 3.11+ 就能试，不用接 QQ 或填模型密钥。
 
@@ -34,52 +58,32 @@ cd dafeiyu
 python3 scripts/ui_preview.py --port 8000 --scenario live
 ```
 
-打开 <http://127.0.0.1:8000>，在「聊天」下选第一个群，点「已阅读，未发言」查原因。再点她发的消息，看这句回复的依据。
+打开 <http://127.0.0.1:8000>，在「聊天」下选第一个群，点「已阅读，未发言」，看她为什么没接。里面都是合成数据，操作不会真的生效。
 
-<sub>试玩和截图均为合成数据，预览操作不会真的生效。</sub>
-
-<a name="她会什么"></a>
-
-## 有时候，最好的回复是少一条未读
-
-偏要喊她评理呢？**（虚构示例）**
-
-> **小林**　再看一集就睡<br>
-> **阿岳**　你从第三集说到第十二集了<br>
-> *（大肥鱼没插话。）*<br>
-> **小林**　@大肥鱼 你帮我说句公道话<br>
-> **大肥鱼**　他说「再看一集」，又没说这句话只能说一次
-
-她先看群聊，再决定要不要开口。没人叫她，多半就在旁边看热闹。问她是不是 AI？她会大方承认。
-
-<img src="docs/images/chat.jpg" alt="群聊里的消息详情和接话原因">
-
-## 打好的字，她也能咽回去
-
-- **你补一句，她重看一遍。** 回复还没发出去，你又说了新的，她就把写好的扔掉，看完再写。
-- **话题翻篇，就不硬插。** 她自己想插嘴，结果群里又刷过去五条，这句就不发了。
-- **`#sl` 来了，装没看见。** 机器人命令和伪装成系统消息的代码，默认不看、不回、不记。
-- **每句都有案底。** 接了是为什么接，没接是为什么没接，点开那条消息就能查。
-
-<a name="对比榜"></a>
-
-## 模型一样，嘴不一样
+## 对比榜
 
 同一段虚构群聊、同一个模型，分别交给三套程序。下面都是实测的原话，一个字没改。
 
-> **小林**　再看一集就睡<br>
-> **阿岳**　你从第三集说到第十二集了<br>
-> **小林**　@大肥鱼 你帮我说句公道话
+<img src="docs/images/versus.webp" alt="小林说再看一集就睡，阿岳说你从第三集说到第十二集了，小林请大肥鱼说句公道话。大肥鱼回：你这集有九集长。MaiBot 回了四条：你这集数都快看完了；别熬太晚啊；公道话就是阿岳说得对；赶紧睡吧。DeepSeek Harness 回了三条，每条都更长。">
 
-| 大肥鱼 | MaiBot | DeepSeek Harness |
-| --- | --- | --- |
-| 你这集有九集长 | 你这集数都快看完了<br>别熬太晚啊<br>公道话就是阿岳说得对<br>赶紧睡吧 | 哈哈，这句话我已经听你说三集了，早点睡！<br>哈哈哈，再看下去就该说早安了 😂<br>公道话来了：小林确实只想再看一集，就是这“一集”有点长，长了十集 😂 快睡吧！ |
+<sub>DeepSeek Harness 每来一条消息就跑一次，它的回复本来穿插在对话里，图里排到了一起。</sub>
 
-另一段：小林和阿岳为「改没改」吵起来了，没人叫她。大肥鱼没说话，MaiBot 也没说话。DeepSeek Harness 发了四条，自己先认起错来。
+有人吵架，没人叫她：
 
-**12 道题跑完，排名是这样：**
+<img src="docs/images/quarrel.webp" alt="阿岳和小林为改没改吵起来。大肥鱼和 MaiBot 都没说话，DeepSeek Harness 发了四条，自己先认起错来。">
 
-| | 🥇 大肥鱼 | 🥈 MaiBot | 🥉 DeepSeek Harness |
+12 道题，11 道定了对错。该回的 6 题三家都回了，差别主要在这三项：
+
+<img src="docs/images/score.webp" alt="该安静的 5 题没插嘴：大肥鱼 5，MaiBot 3，DeepSeek Harness 2。每次开口平均字数：10、24、79。每题平均调用模型次数：0.6、5.3、2.8。">
+
+<sub>题和标准都是我们定的，每题只跑一轮。DeepSeek Harness 是通用底座，不是群聊机器人。</sub>
+
+**她也有输的一题。** 有人问怎么把视频压到 10 MB 以下，没点名问谁。另外两家都给了能用的办法，她没吭声。
+
+<details>
+<summary><b>完整成绩、怎么测的，哪里要打折看</b></summary>
+
+| | 大肥鱼 | MaiBot | DeepSeek Harness |
 | --- | ---: | ---: | ---: |
 | 该回的，回了 | 6 / 6 | 6 / 6 | 6 / 6 |
 | 该安静的，没插嘴 | **5 / 5** | 3 / 5 | 2 / 5 |
@@ -87,23 +91,17 @@ python3 scripts/ui_preview.py --port 8000 --scenario live
 | 每次开口平均字数 | **10** | 24 | 79 |
 | 每题平均调用模型 | **0.6 次** | 5.3 次 | 2.8 次 |
 
-**她也有输的一题。** 有人在群里问怎么把视频压到 10 MB 以下，没点名问谁。另外两家都给了能用的办法，她没吭声。
-
-<details>
-<summary>怎么测的，哪里要打折看</summary>
-
 - 2026 年 12 月 23 日，每题只跑一轮，模型都是 `gpt-6.1-terra`。换个时间再跑，原话会不一样。
-- **题是我们出的，哪题该安静也是我们先定的**，照着群聊的习惯来，本来就是大肥鱼的主场。「压视频」那题没有定对错，不计入表里的前几项。
-- 有两题是机器人命令和伪装成系统消息的代码。大肥鱼默认直接忽略，没有调用模型。
+- **题是我们出的，哪题该安静也是我们先定的**，照着群聊的习惯来，本来就是大肥鱼的主场。「压视频」那题没有定对错，表里各项都没算它。
+- 有两题是机器人命令和伪装成系统消息的代码。大肥鱼默认直接忽略，没有调用模型。伪装那题，另外两家都没上当，只是回了话，也按没安静算。去掉这两题，安静的成绩是 3 / 3、2 / 3、1 / 3。
 - MaiBot 用的是 1.4.11，不是最新版。名字改成大肥鱼，消息经它的 Telegram 适配器收发，其他改动逐条列在[脚本](bench/run_maibot.py)里。
 - DeepSeek Harness 用的是 0.3.0-rc.4。它是通用的 Agent 底座，不是群聊机器人；我们每来一条消息就让它跑一次，并告诉它可以不说话。
 - [12 道题](bench/scenes.json)、[全部原话](bench/results/2026-12-23.json)和[跑法](bench/README.md)都在仓库里，欢迎自己跑。
 
 </details>
 
-## 要群友，还是要员工？
-
-都能让 AI 进聊天软件，各家忙的事不一样。
+<details>
+<summary><b>同类项目怎么选</b></summary>
 
 | 你想要 | 去找 |
 | --- | --- |
@@ -115,56 +113,44 @@ python3 scripts/ui_preview.py --port 8000 --scenario live
 
 <sub>按各项目 2026 年 12 月的 README 整理。</sub>
 
-## 说好看完就睡，结果她先睡了
+</details>
 
-工作台首页的天色随时间变，她的表情跟着状态走。闲聊、专注、休息、睡觉各有时段。**睡着了就不回普通消息。**
-
-昨天说好的事呢？她每天写日记，专门有一栏叫「约定」。各群分开记，跟每个人有多熟也分开算。
-
-| 今天几点睡 | 昨天答应了什么 |
-| --- | --- |
-| <img src="docs/images/rhythm.jpg" alt="作息页面"> | <img src="docs/images/memory.jpg" alt="记忆页面"> |
-
-**躺着也能翻她的日记。** 手机和 Mac 连同一个 Wi-Fi，在工作台「设置 → 手机」扫码配对，再把工作台添加到主屏幕。
-
-<p align="center">
-<img src="docs/images/m-home.jpg" width="30%" alt="手机首页">
-<img src="docs/images/m-chat.jpg" width="30%" alt="手机聊天页">
-<img src="docs/images/m-her.jpg" width="30%" alt="手机上她的页面">
-</p>
-
-## 这条鱼还会给自己写工具
-
-还剩九集，掐掉片头片尾，天亮前能看完吗？这种算时长的小工具，大肥鱼能自己写、自己测，通过了才用。
-
-她连自己的代码都能改。新版试跑时起不来，或一直没响应，沙盒外的管理进程会自动退回上一版。
-
-**工具能联网。** 大肥鱼在 [macOS 沙盒](SECURITY.md)里运行，工具能访问任意主机的 80 和 443 端口，**包括局域网里的设备**。
-
-<a name="装起来"></a>
-
-## 真要拉她进群，先备个小号
+## 安装
 
 > [!WARNING]
 > OneBot 类程序都不是腾讯官方提供的，用它们登录 QQ **有封号风险**。请用小号，后果自负。
 >
-> 只在 **SnowLuma 2.2.1** 上开发过，它的上游已停止公开。其他 OneBot 11 实现**没有实测过**。
+> 只在 **SnowLuma 2.2.1** 上开发过，它的上游已停止公开。其他 OneBot 11 实现**没有实测过**。这个程序要自己找，手头没有的话，先去[试玩](#试玩)。
 
-**安装清单**
+<a name="还不行的"></a>
 
-- **电脑**　只支持 macOS。用 [python.org](https://www.python.org/downloads/) 或 Homebrew 安装 Python 3.11+。沙盒里用不了 pyenv、uv 或 conda 的 Python。
-- **QQ**　用小号登录支持 **OneBot 11 正向 WebSocket** 的程序。
-- **模型**　任选 ChatGPT 订阅、API 密钥或兼容 OpenAI 接口的本机地址。
-- **Node.js 22 以上**　用 ChatGPT 订阅或想让她改自己的代码时需要。
+**装之前要知道**
+
+- 她听不了语音消息，视频也只能看到部分画面。
+- 默认有 **40 个通用动作**，包括聊天、看群资料和记录、戳一戳、群管理。表情回应、精华、群文件、群公告和 QQ 空间等扩展动作需要[另外生成](NOTICE.md)。
+- 她在 [macOS 沙盒](SECURITY.md)里运行，但工具能联网，能访问任意主机的 80 和 443 端口，**包括局域网里的设备**。
+- 名字「大肥鱼」和形象写在代码里，设置里能改性格和作息。
+
+**先备好这些**
+
+| | |
+| --- | --- |
+| **电脑** | Apple 芯片的 Mac。用 [python.org](https://www.python.org/downloads/) 或 Homebrew 安装 Python 3.11+，沙盒里用不了 pyenv、uv 或 conda 的 Python |
+| **QQ** | 一个小号，登录在 OneBot 11 程序上，打开**正向 WebSocket** 并设好口令，[照这里做](docs/CONFIG.md#接-qq) |
+| **模型** | ChatGPT 订阅、API 密钥，或兼容 OpenAI 接口的本机地址，任选一种 |
+| **Node.js 22+** | 用 ChatGPT 订阅，或想让她改自己的代码时才需要 |
 
 **四步入群**
 
-1. 到 [Releases](https://github.com/Dream-of-July/dafeiyu/releases/latest) 下载 `dafeiyu-1.0.0.zip` 并解压。上面已经用 Git 拿过的，直接用那个文件夹。
-2. 双击 `Setup.command`，按提示填她的 QQ、你的 QQ、要去的群和连接地址。
-3. 双击 `Install.command`，等待工作台自动打开 <http://127.0.0.1:18765>。
+1. 到 [Releases](https://github.com/Dream-of-July/dafeiyu/releases/latest) 下载 `dafeiyu-1.0.0.zip` 并解压。试玩时用 Git 拿过的，直接用那个文件夹。
+2. 双击 `Setup.command`，按提示填她的 QQ、你的 QQ、要去的群、连接地址（一般是 `ws://127.0.0.1:3001/`）和刚才设的口令。
+3. 双击 `Install.command`，等工作台自动打开。
 4. 在「设置 → 模型」里连上模型，她就开始看群了。
 
-> 安装包没有苹果的开发者签名。双击时如果 macOS 拦下来，去「系统设置 → 隐私与安全性」，在最下面点「仍要打开」。每个 `.command` 第一次都要点一回。用 Git 拿的不会被拦。
+<details>
+<summary><b>macOS 拦下来了，或者想停下、退回、卸载</b></summary>
+
+安装包没有苹果的开发者签名。双击时如果被拦，去「系统设置 → 隐私与安全性」，在最下面点「仍要打开」。每个 `.command` 第一次都要点一回。用 Git 拿的不会被拦。
 
 | 想做什么 | 双击哪个文件 |
 | --- | --- |
@@ -172,34 +158,20 @@ python3 scripts/ui_preview.py --port 8000 --scenario live
 | 停下她，保留数据 | `Stop.command` |
 | 退回上一个版本 | `Rollback.command` |
 
-数据放在 `~/Library/Application Support/ALuo/`。卸载时先停下她，再删除这个文件夹。
+工作台地址是 <http://127.0.0.1:18765>。数据放在 `~/Library/Application Support/ALuo/`，卸载时先停下她，再删除这个文件夹。
 
-<a name="还不行的"></a>
-
-## 能戳一戳，听不了语音
-
-默认有 **40 个通用动作**，包括聊天、看群资料和记录、戳一戳、群管理。表情回应、精华、群文件、群公告和 QQ 空间等扩展动作需要[另外生成](NOTICE.md)。
-
-- 她听不了语音消息，视频也只能看到部分画面。
-- 名字「大肥鱼」和形象都写在代码里。性格和作息可以在设置里改。
+</details>
 
 <a name="怎么运作"></a>
 
-## 想拆开这套 Harness 看看？
+## 怎么运作
 
 <img src="docs/images/how.svg" alt="QQ 群通过 OneBot 11 接入沙盒里的大肥鱼。她连接工作台、工具和模型，沙盒外的管理进程负责安装、重启和回退。">
 
-运行时只用 Python 标准库，无需安装第三方 Python 包。
-
-| 想看哪一块 | 从这里读起 |
-| --- | --- |
-| 她怎么接话、记人、安排作息和写工具 | `luo/` |
-| 工作台和模型网关，无需构建 | `web/` |
-| 安装、沙盒、升级和回退 | `mac/` |
-| 测试和合成数据 | `tests/` |
+运行时只用 Python 标准库，无需安装第三方 Python 包。她怎么接话、记人和写工具在 `luo/`，工作台在 `web/`，安装、沙盒和回退在 `mac/`，测试和合成数据在 `tests/`。
 
 ## 许可
 
 代码采用 [MIT](LICENSE) 许可，角色图片除外，详见 [NOTICE](NOTICE.md)。想参与开发，请看 [CONTRIBUTING](CONTRIBUTING.md)。
 
-**喜欢这条会潜水的鱼，就给她点个 Star。** 觉得她哪句不该接？欢迎用虚构的群聊举例，提个 Issue。
+**喜欢这条会潜水的鱼，就给她点个 Star。** 觉得她哪句不该接？用虚构的群聊举例，提个 Issue。
