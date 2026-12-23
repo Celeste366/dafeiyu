@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from itertools import islice
 import json
 import random
@@ -11,15 +10,13 @@ import sqlite3
 import re
 import time
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 from . import owner as owner_info
-from . import (attention, bili_card, cards, chat_style, curiosity, directory, extensions, live,
-               mate, memory, model, names, public_feed, qq, qq_faces, qq_policy,
+from . import (attention, bili_card, cards, chat_style, curiosity, directory, extensions, live, localtime,
+               mate, memory, model, names, person, public_feed, qq, qq_faces, qq_policy,
                recall, rhythm, scene, stickers, tone, turns, voice)
 from .engine import Config, initiative_level
 
-_ZONE = ZoneInfo('Asia/Shanghai')
 _CRISIS = re.compile(r'想去?死|不想再?活|活不下去|自杀|轻生|割腕|跳楼|吞药|吃药')
 _QUESTION = re.compile(r'[？?吗呢]$|什么|啥|多少|怎么|咋|谁|哪|几点|为什么|为啥|有没有|是不是|能不能')
 _FACES = dict(赞=76, 爱心=66, 笑哭=182, 吃瓜=271, 捂脸=264, 问号=32, 流泪=5, 惊讶=0)
@@ -37,6 +34,14 @@ _ERRORS = dict(note='刚才那句说了不该说的，换一句。', shape='请�
                text='只写能直接发出去的文字。', long='短一点。', link='只发查到的一个链接。',
                repeat='这句你刚说过，换一句。', need='这次查不了，别说去查，按你知道的说。',
                unsupported='别编没试过的理由。', empty='直接告诉对方结果，没查到也说一声。')
+
+
+def _own_text(message, bot):
+    parts = qq._cq(message) if type(message) is str else message
+    def reply(p):
+        return (type(p) is dict and p.get('type') == 'reply' and type(p.get('data')) is dict
+                and qq._id(p['data'].get('id')))
+    return recall.plain([p for p in parts if not reply(p)], bot)
 
 
 def _stop(text, name, bot, mentions, reply, own, missing, active):
@@ -61,7 +66,8 @@ def classify(engine, m, peer, quote, notice, at, now, *, active=False, talking=F
     if stopped and not passive:
         db.execute('INSERT OR REPLACE INTO pause VALUES(?,?,?)', (room,peer,now+1800))
     elif direct and notice != 'poke' and paused and not passive:
-        db.execute('DELETE FROM pause WHERE room=? AND peer=?', (room,peer))
+        if not person.forget_request(text, cfg.name):
+            db.execute('DELETE FROM pause WHERE room=? AND peer=?', (room,peer))
         paused = False
     addressed = (not paused and (direct or notice == 'poke' or marked and not other))
     normal = turns.norm(text)
@@ -82,20 +88,15 @@ def quiet(usage):
             usage['charged_tokens'] > .92*usage['daily_tokens'])
 
 
-def _clock(now):
-    stamp = datetime.fromtimestamp(now,_ZONE)
-    return f"周{'一二三四五六日'[stamp.weekday()]} {stamp:%H:%M}"
-
-
 def share(engine, room, event, now):
     """One public item she came across, said the way she says everything else."""
     cfg, db = engine.cfg, engine.db
     last = db.execute('SELECT max(seq) FROM lines WHERE room=?',(room,)).fetchone()[0] or 0
-    view = scene.build(db,room,now,bot=cfg.bot,name=cfg.name,owner=cfg.july,seen_seq=last,
+    view = scene.build(db,room,now,bot=cfg.bot,name=cfg.name,owner=cfg.july,seen_seq=last,zone=cfg.timezone,
                        timeline=getattr(getattr(engine,'studio',None),'timeline',None))
     facts = '\n'.join(label+'：'+' '.join(str(event[key]).split())[:size] for label,key,size in
                       (('标题','title',120),('简介','summary',400),('来源','source',60)) if event.get(key))
-    inputs = dict(clock=_clock(now),card=cards.room(db,room,now),facts=facts,
+    inputs = dict(clock=localtime.now_line(now, cfg.timezone),card=cards.room(db,room,now),facts=facts,
                        why='群里这会儿没人说话，上面是你刚刷到的一条。想丢进群里就随口说一句你的反应，'
                            '别复述标题，别播报，别说你只看了简介，链接会自动带上，别自己写链接。没意思就空着。')
     rules = mate.overlay(getattr(engine,'studio',None))
@@ -159,10 +160,12 @@ class _Turn:
     sent: int = 0
     spoke: bool = False
     rules: str = ''
+    shared_notes: tuple = ()
     controls: dict | None = None
     cfg: Config | None = None
     join: int = 12
     trigger_text: str = ''
+    forgotten: bool = False
     gesture: str = ''  # the reaction or poke that went through, for the log
     ask: object = None
     found: object = None
@@ -185,7 +188,8 @@ class MateLive:
         self.reader = sqlite3.connect(owner.path, check_same_thread=False, isolation_level=None)
         self.reader.execute('PRAGMA query_only=ON')
         self.rng = random.Random()
-        self.attention = attention.Attention(owner.rooms, rng=self.rng)
+        self.attention = attention.Attention(owner.rooms, rng=self.rng,
+            zone=getattr(self.app,'settings',{}).get('timezone', localtime.DEFAULT))
         self.ready, self.tools = deque(), deque()
         # A waiting chain excludes every other room, so there is only one
         # occupied outbox at a time. Incoming messages still take priority.
@@ -293,7 +297,8 @@ class MateLive:
     def _configure(self):
         settings = getattr(self.app,'settings',{})
         rate = settings.get('join',12)/100
-        self.attention.configure(level=initiative_level(rate), tastes=settings.get('tastes',()))
+        self.attention.configure(level=initiative_level(rate), tastes=settings.get('tastes',()),
+                                 zone=settings.get('timezone', localtime.DEFAULT))
         return rate
 
     def _due(self, now):
@@ -374,14 +379,14 @@ class MateLive:
                 if previous:
                     self.called[room,peer] = previous
         state = self.attention._rooms[room]
-        person = state.people.get(peer)
-        talking = bool(person and attention._conversation(person,now))
+        member = state.people.get(peer)
+        talking = bool(member and attention._conversation(member,now))
         resolver = engine.resolve_image
         if resolver:
             engine.resolve_image = live._TurnImages(job,resolver,self.live._blocked)
         try:
             result = engine.ingest(raw,now,active=self._active(room,peer,now), talking=talking,
-                                   recent=bool(person and person.turns and now-person.turns[-1]<=600),
+                                   recent=bool(member and member.turns and now-member.turns[-1]<=600),
                                    marked=self._marked(room,peer),accepted=raw.get('_accepted_stop',False),
                                    bot=raw.get('_bot',False), passive=bool(blocked))
         finally:
@@ -393,13 +398,18 @@ class MateLive:
         ev, message = result['heard'], result['message']
         peer = ev.peer
         self.peers[room,uid] = peer
-        self.metadata[room,mid] = (raw,result['manage'],message['direct_text'],message['missing'],
-                                   tuple(message.get('sources',())))
-        while len(self.metadata) > 512:
-            self.metadata.popitem(last=False)
         if message['images']:
             self.pictures[room,mid] = now,tuple(message['images'])
         self._trim(now)
+        forget = (ev.addressed and not raw.get('_bot') and not ev.notice
+                  and person.forget_request(message['direct_text'], engine.cfg.name)
+                  and _own_text(raw['message'], engine.cfg.bot) == message['direct_text'])
+        if forget:
+            person.forget_all(self.app, self.db, uid, ev.at, group=room)
+        self.metadata[room,mid] = (raw,result['manage'],message['direct_text'],message['missing'],
+                                   tuple(message.get('sources',())),forget)
+        while len(self.metadata) > 512:
+            self.metadata.popitem(last=False)
         if blocked or self.live._blocked(job):
             return
         if engine.review:
@@ -419,10 +429,16 @@ class MateLive:
                 return
             if ev.addressed and not ev.ignorable:
                 self.called[room,peer] = ev.at
-                if person and person.stopped > now:
+                if member and member.stopped > now:
                     self.attention.stop(room,peer,0)
             if not ev.ignorable and ev.crisis and (ev.addressed or talking):
                 self.crisis[room,peer] = now+900  # said to her, not just said out loud
+            # A follow-up can replace this person's pending trigger before
+            # the first look. Carry the confirmation only into that same turn.
+            pending = state.pending.get(('addressed', peer))
+            prior = self.metadata.get((room,pending.mid)) if pending else None
+            if prior and prior[5]:
+                self.metadata[room,mid] = (*self.metadata[room,mid][:5], True)
             self.attention.heard(ev)
             t = self.outbox
             if (t and t.room == room and t.row and t.speaker == peer and not self._marked(room,peer)
@@ -440,6 +456,8 @@ class MateLive:
     def _start(self,t):
         now = live._now()
         t.started = time.time()
+        meta = self.metadata.get((t.room,t.mid))
+        t.forgotten = bool(meta and meta[5])
         t.job = live._Turn(dict(group_id=t.room,message_id=t.mid), False, now, time.monotonic(),
                            self.live._epoch[t.room], *self.connection)
 
@@ -458,7 +476,8 @@ class MateLive:
             if t.cancel or self.live._stopped or self.live.mate is not self:
                 return False
             return not self.reader.execute('''SELECT 1 FROM pause WHERE room=?
-                AND peer IN (?,?,?) AND until_ts>?''',(t.room,t.peer,t.speaker,alone,live._now())).fetchone()
+                AND peer IN (?,?,?) AND until_ts>? AND peer<>?''',
+                (t.room,t.peer,t.speaker,alone,live._now(),t.peer if t.forgotten else '')).fetchone()
 
     def run(self,t):
         first = not t.job
@@ -535,7 +554,7 @@ class MateLive:
     def _scene(self,t,cfg,now):
         room = t.room
         self._trim(now)
-        args = dict(bot=cfg.bot,name=cfg.name,owner=cfg.july,seen_seq=self.seen.get(room,0),
+        args = dict(bot=cfg.bot,name=cfg.name,owner=cfg.july,seen_seq=self.seen.get(room,0),zone=cfg.timezone,
                     timeline=getattr(self.app,'timeline',None))
         view = scene.build(self.db,room,now,**args)
         pictures, missing = {}, []
@@ -572,6 +591,15 @@ class MateLive:
 
     def _people(self,t,e,view,now):
         room, cfg = t.room,e.cfg
+        # Live holds a frozenset. Preserve the selected order for ties and notes.
+        selected = getattr(self.app, 'rooms', None)
+        rooms = sorted(self.live.rooms) if selected is None else [r for r in selected if r in self.live.rooms]
+        labels = getattr(getattr(self.app, 'directory', None), 'labels', dict)()
+        # A missed turn can outlive its line in the view. Keep checking that
+        # person's notes even when there is no people entry to render.
+        peer = self._uid(room,t.peer)
+        answered = person.group(self.db,room,peer,rooms,labels) if peer else None
+        t.shared_notes = answered['notes'] if answered else ()
         recent = list(dict.fromkeys(x.who for x in reversed(view.lines[-25:]) if x.who!='self'))
         owner = self.peers.get((room,cfg.july),'')
         if cfg.july and not owner:
@@ -584,7 +612,7 @@ class MateLive:
         for code in dict.fromkeys([t.peer,owner,*recent]):
             if not code or code not in view.names or code not in recent and code != owner:
                 continue
-            uid = self._uid(room,code)
+            uid = peer if code == t.peer else self._uid(room,code)
             parts = []
             if code == owner:
                 parts.append(owner_info.verified())
@@ -592,19 +620,23 @@ class MateLive:
                         self._line(room,t.look.mid).get('speaker') == owner):
                     parts.append(cfg.relationship)
             else:
-                familiar = rhythm.closeness(self.db,uid,now,room) or 0
+                familiar = rhythm.closeness(self.db,uid,now) or 0
                 if familiar >= rhythm.CLOSE:
                     parts.append('很熟，随便损')
                 elif familiar >= rhythm.KNOWN:
                     parts.append('常聊')
-            parts.extend(cards.people(self.db,room,[uid],now,noted=(uid,) if code==t.peer else ()))
+                if call := person.call(self.db,uid):
+                    parts.append(f'{owner_info.name}让你叫TA{call}')
+            layer = answered if code == t.peer else person.group(self.db,room,uid,rooms,labels)
+            parts.extend(cards.people(self.db,room,[uid],now,noted=(uid,) if code==t.peer else (),
+                                      shared={uid:layer}))
             if parts:
                 people.append(view.names[code]+'：'+'；'.join(parts).replace('。；','。'))
             if len(people)==5:
                 break
         return people
 
-    def _diary(self,t,now):
+    def _diary(self,t,now,zone=localtime.DEFAULT):
         room = t.room
         facts = []
         stamp,what = self.last_tool.get(room,(0,''))
@@ -640,7 +672,7 @@ class MateLive:
                 label = f'写好了，等{owner_info.name}装' if ident in pending else labels.get(state)
                 if label:
                     facts.append(' '.join(goal.split())[:32]+'：'+label)
-        return '\n'.join(filter(None,[cards.diary(self.db,room,now),*facts[:4]]))
+        return '\n'.join(filter(None,[cards.diary(self.db,room,now,zone),*facts[:4]]))
 
     def _why(self,t,cfg,view,now):
         reason = t.look.reason
@@ -658,8 +690,9 @@ class MateLive:
         elif reason=='chain':
             why = '他们在刷同一句。'
         elif not line:
-            stamp = datetime.fromtimestamp(row['ts'],_ZONE)
-            why = ('你刚醒，这会儿才看到' if reason=='missed' else '')+f"{who}在{stamp:%H:%M}叫过你：「{row['body'][:80]}」"
+            stamp = localtime.local(row['ts'], cfg.timezone)
+            label = '' if cfg.timezone == localtime.DEFAULT else localtime.name(cfg.timezone, row['ts']) + ' '
+            why = ('你刚醒，这会儿才看到' if reason=='missed' else '')+f"{who}在{label}{stamp:%H:%M}叫过你：「{row['body'][:80]}」"
         elif reason=='missed':
             why = f'你刚醒，这会儿才看到{who}之前叫过你（#{n}）。'
         elif reason=='talk':
@@ -673,8 +706,10 @@ class MateLive:
             why = f'{who}提到你了（#{n}），不一定是在跟你说话。'
         else:
             why = f'{who}在叫你（#{n}）。'
-        person = self.attention._rooms[t.room].people.get(t.peer)
-        if person and len(person.turns)>=4 and now-person.turns[-4]<=240 and not self._marked(t.room,t.peer):
+        if getattr(t,'forgotten',False):
+            why += person.FORGOT
+        member = self.attention._rooms[t.room].people.get(t.peer)
+        if member and len(member.turns)>=4 and now-member.turns[-4]<=240 and not self._marked(t.room,t.peer):
             why += '你俩已经来回好几轮了，可以让他收尾。'
         if t.relook and t.reply and t.reply.say:
             why += '你刚才正要说：「'+' / '.join(t.reply.say)+'」。还合适就原样发，不合适就换。'
@@ -700,7 +735,7 @@ class MateLive:
     def _parse(self,raw,view,own,moods,allow,t,images,missing,uncertain):
         sources = ' '.join([*(t.found.urls if t.found else ()),t.rules]) # a link the owner wrote into the rules may be passed on
         reply,err = mate.parse(raw,view,own=own,moods=moods,sources=sources,allow_need=allow,allow_echo=True)
-        if reply and mate.leaks(reply,cards.notes(self.db,t.room),t.rules):
+        if reply and mate.leaks(reply,cards.notes(self.db,t.room) + t.shared_notes,t.rules):
             return None,'note'
         if isinstance(raw,dict) and isinstance(raw.get('need'),str) and raw['need'].strip():
             if not allow or reply and reply.to is None and len(t.look.peers)>1:
@@ -776,9 +811,9 @@ class MateLive:
         if choices:
             extra.append('只判断这条消息。可选 moderation（'+'、'.join(choices)+'）、category（abuse、spam、harassment）、signal、evidence（原文连续片段）。')
         facts = (t.found.text or '没查成：'+t.found.error) if t.found else ''
-        inputs = dict(clock=_clock(now),
+        inputs = dict(clock=localtime.now_line(now, cfg.timezone),
                       why=self._why(t,cfg,view,now),people=self._people(t,e,view,now),
-                      card=cards.room(self.db,room,now),diary=self._diary(t,now),facts=facts,stickers=moods)
+                      card=cards.room(self.db,room,now),diary=self._diary(t,now,cfg.timezone),facts=facts,stickers=moods)
         system = mate.system(cfg.name,voice.visible_persona(cfg.persona),cfg.tastes,rules=t.rules,
                              poke=self._poke(t),moods=bool(moods))
         for attempt in range(2):
@@ -824,7 +859,7 @@ class MateLive:
             t.batch.held |= not t.passed_gate
             t.trace.append(f"{'觉得值得说' if kept.say else '忍住没说'} · 自评{reply.worth}分")
             reply = kept
-        if target and target.who!='self' and self.db.execute(
+        if target and target.who!='self' and not (t.forgotten and target.who == t.peer) and self.db.execute(
                 'SELECT 1 FROM pause WHERE room=? AND peer=? AND until_ts>?',
                 (room,target.who,live._now())).fetchone():
             return self._finish(t,'paused')
@@ -841,7 +876,7 @@ class MateLive:
                 packet = dict(signal=reply.signal,evidence=evidence,moderation=raw.get('moderation'),
                               category=raw.get('category'))
         with self.db:
-            if not t.look.optional and not t.relook and not t.found:
+            if not t.look.optional and not t.relook and not t.found and not t.forgotten:
                 rhythm.interact(self.db,room,self._uid(room,t.peer),now,reply.signal or 'neutral')
             if packet:
                 e._moderate(admitted,t.peer,self._line(room,t.mid)['kind'],
@@ -897,7 +932,7 @@ class MateLive:
                     name=view.names.get(t.peer,'群友'),speaker=t.peer,
                     text=text,need=t.reply.need,cards=tuple(sources[:2]),
                     recent=recent,quote=dict(who=quote.who,said=quote.text) if quote else None,
-                    images=tuple(images),raw=trigger[0] if trigger else None,private=None)
+                    images=tuple(images),raw=trigger[0] if trigger else None,private=None,zone=t.cfg.timezone)
 
     def _collect(self,t,e):
         if e.controls['lookup']=='off' or not self._guard(t):
