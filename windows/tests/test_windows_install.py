@@ -261,7 +261,9 @@ class NativeInstallation(unittest.TestCase):
                     source.seek(0)
                     code = container.run(decoder, ['video'], directory=decoder.parent,
                                          stdio=(source, output, errors))
-                self.fail(f'Installed Media Foundation decoder exited with 0x{code:08X}')
+                    errors.seek(0)
+                    details = errors.read(2048).decode('ascii', 'replace').strip()
+                self.fail(f'Installed Media Foundation decoder exited with 0x{code:08X}\n{details}')
             self.assertEqual(int.from_bytes(film[:4], 'big'), 2)
             frames = _windows_jpegs(film[4:])
             self.assertEqual(len(frames), 3)

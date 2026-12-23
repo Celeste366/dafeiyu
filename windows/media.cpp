@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdint>
 #include <cwchar>
 #include <vector>
@@ -22,6 +23,7 @@ constexpr DWORD MaxJpeg = 1024 * 1024;
 constexpr DWORD FirstVideo = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
 constexpr DWORD AllStreams = static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS);
 constexpr DWORD MediaSource = static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE);
+static const char* stage = "initialize";
 
 static void check(HRESULT result) {
     if (FAILED(result)) throw result;
@@ -110,13 +112,15 @@ static void still(IWICImagingFactory* factory, IStream* stream) {
 }
 
 static ComPtr<IMFSample> sample_at(IMFSourceReader* reader, LONGLONG tick) {
+    stage = "seek";
     PROPVARIANT time{};
     time.vt = VT_I8;
     time.hVal.QuadPart = tick;
     check(reader->SetCurrentPosition(GUID_NULL, time));
     ComPtr<IMFSample> nearest;
+    DWORD flags = 0;
+    stage = "read sample";
     for (unsigned attempt = 0; attempt < 60; ++attempt) {
-        DWORD flags;
         LONGLONG timestamp;
         ComPtr<IMFSample> sample;
         check(reader->ReadSample(FirstVideo, 0, nullptr, &flags, &timestamp, &sample));
@@ -129,11 +133,13 @@ static ComPtr<IMFSample> sample_at(IMFSourceReader* reader, LONGLONG tick) {
         }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
     }
+    if (!nearest) std::fprintf(stderr, "source reader flags=0x%08lX\n", flags);
     require(nearest.Get() != nullptr);
     return nearest;
 }
 
 static void video_frame(IWICImagingFactory* factory, IMFSample* sample, UINT32 width, UINT32 height, LONG stride) {
+    stage = "read bitmap layout";
     ComPtr<IMFMediaBuffer> buffer;
     check(sample->ConvertToContiguousBuffer(&buffer));
     DWORD pitch = DWORD(stride < 0 ? -int64_t(stride) : stride);
@@ -148,17 +154,21 @@ static void video_frame(IWICImagingFactory* factory, IMFSample* sample, UINT32 w
             CopyMemory(pixels.data() + y * width * 4, bytes + size_t(source) * pitch, width * 4);
         }
     } else {
+        std::fprintf(stderr, "unexpected bitmap layout: %lu x %lu, stride %ld, %lu bytes\n",
+            static_cast<unsigned long>(width), static_cast<unsigned long>(height), stride, count);
         buffer->Unlock();
         throw E_INVALIDARG;
     }
     check(buffer->Unlock());
     ComPtr<IWICBitmap> bitmap;
+    stage = "convert video frame";
     check(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppBGR, width * 4,
         DWORD(pixels.size()), pixels.data(), &bitmap));
     jpeg(factory, bitmap.Get());
 }
 
 static void video_frames(IWICImagingFactory* factory, IStream* stream) {
+    stage = "create media reader";
     ComPtr<IMFByteStream> inputBytes;
     check(MFCreateMFByteStreamOnStream(stream, &inputBytes));
     ComPtr<IMFAttributes> attributes;
@@ -184,6 +194,7 @@ static void video_frames(IWICImagingFactory* factory, IStream* stream) {
     check(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32));
     check(reader->SetCurrentMediaType(FirstVideo, nullptr, type.Get()));
 
+    stage = "read duration";
     PROPVARIANT duration{};
     check(reader->GetPresentationAttribute(MediaSource, MF_PD_DURATION, &duration));
     ULONGLONG ticks = duration.vt == VT_UI8 ? duration.uhVal.QuadPart : 0;
@@ -192,6 +203,7 @@ static void video_frames(IWICImagingFactory* factory, IStream* stream) {
     number(DWORD((ticks + 9'999'999) / 10'000'000));
     for (const unsigned position : {10, 50, 85}) {
         auto sample = sample_at(reader.Get(), LONGLONG(ticks * position / 100));
+        stage = "read frame format";
         type.Reset();
         check(reader->GetCurrentMediaType(FirstVideo, &type));
         GUID format;
@@ -235,6 +247,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         result = 0;
     } catch (HRESULT failure) {
+        std::fprintf(stderr, "%s: 0x%08lX\n", stage, static_cast<unsigned long>(failure));
         result = failure;
     } catch (...) {
         // Decoder inputs are untrusted. Do not include their contents in logs.
