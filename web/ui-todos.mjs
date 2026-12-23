@@ -81,7 +81,11 @@ function unsent(app) {
 }
 
 export function todos(app) {
-  return app.S ? [...permissions(app), ...tools(app), ...updates(app), ...repairs(app), ...unsent(app)].filter(t => !answered(app).has(t.key)) : [];
+  if (!app.S) return [];
+  const workshop = !app.S.windowsUnavailable?.includes('工具工坊');
+  const pending = app.S.windowsUnavailable?.includes('自我更新') ? [] : updates(app);
+  return [...(workshop ? [...permissions(app), ...tools(app)] : []), ...pending,
+    ...(workshop ? repairs(app) : []), ...unsent(app)].filter(t => !answered(app).has(t.key));
 }
 
 /** What an update changes, all of it: the owner says yes to every line. Drawn once, because it can be long. */
